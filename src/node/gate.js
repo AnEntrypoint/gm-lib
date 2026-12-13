@@ -77,11 +77,17 @@ export const createGate = ({ root, home, env = process.env, out = (text) => proc
     const slot = await acquire(ticket);
     const running = { ...ticket, status: 'running', pid: process.pid, startedAt: new Date().toISOString() };
     writeTicket(running);
-    const child = spawn('sh', ['-c', ticket.command], { cwd: root, env: { ...env, GATE_TREE: ticket.tree, GATE_LABEL: ticket.label }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn('bash', ['-c', ticket.command], { cwd: root, env: { ...env, GATE_TREE: ticket.tree, GATE_LABEL: ticket.label }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     writeTicket({ ...running, childPid: child.pid });
     child.stdout.on('data', (chunk) => sink(chunk.toString()));
     child.stderr.on('data', (chunk) => sink(chunk.toString()));
-    const code = await new Promise((done) => child.on('close', (exitCode, signal) => done(exitCode ?? (signal === 'SIGKILL' ? 137 : 143))));
+    const code = await new Promise((done) => {
+      child.on('error', (error) => {
+        sink(`${error.message}\n`);
+        done(127);
+      });
+      child.on('close', (exitCode, signal) => done(exitCode ?? (signal === 'SIGKILL' ? 137 : 143)));
+    });
     const latest = readTicket(ticket.id);
     const status = latest.cancelled ? 'cancelled' : code === 0 ? 'passed' : 'failed';
     const finished = { ...running, status, exitCode: code, endedAt: new Date().toISOString(), childPid: undefined };

@@ -5,6 +5,7 @@ on:
   pull_request:
 jobs:
   suite:
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -18,3 +19,4 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm test
+        timeout-minutes: 15

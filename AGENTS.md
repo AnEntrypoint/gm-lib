@@ -79,7 +79,7 @@ A turn is a run (`src/core/run.js`). It opens with `begin` (which locks a hash o
 
 ## Gate
 
-`gm gate run <label> [--tree T] [--force] [--detach] -- <command>` runs a ticket in the workspace. A label starts with the project name and a dash, and a label that already passed on its tree prints `CACHED` and runs nothing (`--force` reruns). Every ticket ends with a `<PART>_DONE <exit code>` line. `GM_GATE_SLOTS` (default 1) bounds the tickets that run at once; a waiting ticket holds no slot. `--detach` returns the ticket id; `gm gate wait <id> [--timeout ms]` exits 124 when the wait times out (not success), `gm gate stop <id>` kills the ticket's process group and records it cancelled, and `gm gate list` and `gm gate history [n]` read `~/.gm/gate`. A failed ticket is never recorded as passed. `gm gate wake [--timeout ms]` returns the first open ticket that leaves the gate and exits 124 when none does in time. The tree defaults to the short git HEAD, or `untracked` outside a repository.
+`gm gate run <label> [--tree T] [--force] [--detach] -- <command>` runs a ticket in the workspace. A label starts with the project name and a dash, and a label that already passed on its tree prints `CACHED` and runs nothing (`--force` reruns). Every ticket ends with a `<PART>_DONE <exit code>` line. `GM_GATE_SLOTS` (default 1) bounds the tickets that run at once; a waiting ticket holds no slot. `--detach` returns the ticket id; `gm gate wait <id> [--timeout ms]` exits 124 when the wait times out (not success), `gm gate stop <id>` kills the ticket's process group and records it cancelled, and `gm gate list` and `gm gate history [n]` read `~/.gm/gate`. A failed ticket is never recorded as passed. `gm gate wake [--timeout ms]` returns the first open ticket that leaves the gate and exits 124 when none does in time. The tree defaults to the short git HEAD, or `untracked` outside a repository. A ticket runs under `bash`, the Bash tool's shell; a shell that cannot start finishes the ticket with exit 127 (it used to wait forever on Windows, where `sh` is absent, so the gate and the superagent now settle on a spawn `error` too).
 
 ## Superagent
 
@@ -119,6 +119,10 @@ Usage: `inputTokens` excludes cached input, which is reported as `cacheReadToken
 ## Parity with gm
 
 `npm run parity -- <path to gm>` (default `/config/.gmnew/current/gm`) starts gm's own server (`gm serve --workspace <dir>`) and `gm mcp` on the same four-step task list: read gm's skill (gm only), write `note.txt`, edit it with the same arguments, check it with a shell command, then finish with the same witness. It exits 1 on any mismatch: the file on disk, a failed task, a refused finish, or a finish that does not echo its witness. Both servers and gm's worker are stopped by pid when it ends. It runs live, so it is not in the suite. `edit_file` accepts gm's `old`, `new` and `replaceAll` names as aliases (decided in the parity run).
+
+## Test timeouts
+
+`npm test` runs with `--test-timeout=180000`, so a hung test fails by name. CI sets `timeout-minutes` on the job (20) and on the test step (15). A Windows hang in the suite was traced to a spawn of a missing shell that never settled.
 
 ## Install witness
 

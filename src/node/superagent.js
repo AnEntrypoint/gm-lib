@@ -90,13 +90,17 @@ export const createSuperagent = ({ root, home, env = process.env, projectsRoot =
       child.stderr.on('data', (chunk) => {
         errors += chunk;
       });
-      child.on('close', (code, signal) => {
+      let settled = false;
+      const settle = (exitCode, extra = '') => {
+        if (settled) return;
+        settled = true;
         rmSync(lockOf(name), { force: true });
-        const exitCode = code ?? (signal ? 143 : 1);
-        const reply = { name, exitCode, text: text.trim(), stderr: errors.trim().slice(-2000) };
+        const reply = { name, exitCode, text: text.trim(), stderr: `${errors}${extra}`.trim().slice(-2000) };
         record(name, { kind: 'turn', ...reply });
         done(reply);
-      });
+      };
+      child.on('error', (error) => settle(127, String(error.message)));
+      child.on('close', (code, signal) => settle(code ?? (signal ? 143 : 1)));
     });
   };
 

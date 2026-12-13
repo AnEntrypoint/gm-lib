@@ -101,3 +101,10 @@ test('wake returns the first ticket that leaves the gate, and the next one on th
   const none = await gate(root, env, ['wake', '--timeout', '0']);
   assert.equal(none.code, 124);
 });
+
+test('a ticket whose shell cannot start finishes with exit 127 instead of waiting forever', async (t) => {
+  const { root, env } = setup(t);
+  const missing = await gate(root, { ...env, PATH: '' }, ['run', 'proj-noshell', '--tree', 'v1', '--', 'true']);
+  assert.equal(missing.code, 127);
+  assert.match(missing.stdout, /PROJ_NOSHELL_DONE 127\n$/);
+});
