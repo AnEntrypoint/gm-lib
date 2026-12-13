@@ -120,8 +120,27 @@ test('run_code calls verbs from cjs and esm bodies in Node', async (t) => {
   writeFileSync(join(root, 'n.txt'), 'answer 42\n');
   writeFileSync(join(root, 'm.txt'), 'answer 43\n');
   await session.prompt('run code');
-  assert.deepEqual(JSON.parse(toolMessages(provider.requests[1].body)[0].content).value, { cjs: true, path: 'b.txt' });
-  assert.deepEqual(JSON.parse(toolMessages(provider.requests[2].body)[1].content).value, { esm: true, base: 'y.js' });
+  assert.deepEqual(JSON.parse(toolMessages(provider.requests[1].body)[0].content), { cjs: true, path: 'b.txt' });
+  assert.deepEqual(JSON.parse(toolMessages(provider.requests[2].body)[1].content), { esm: true, base: 'y.js' });
+});
+
+test('run_code replies are the value alone: console only when printed, failures as one error field', async (t) => {
+  const steps = [
+    { tools: [{ name: 'run_code', args: { body: "return { a: 1 };" } }] },
+    { tools: [{ name: 'run_code', args: { body: "console.log('hi'); return 2;" } }] },
+    { tools: [{ name: 'run_code', args: { body: "return await gm.fs_stat({ path: 'in.txt' });" } }] },
+    { tools: [{ name: 'run_code', args: { body: "throw new Error('boom');" } }] },
+    { text: 'checked' },
+  ];
+  const { session, provider, root } = await sessionFor(t, steps, { session: { surface: 'code' } });
+  writeFileSync(join(root, 'in.txt'), 'abc');
+  await session.prompt('shapes');
+  const replies = toolMessages(provider.requests[4].body).map((message) => message.content);
+  assert.equal(replies[0], '{"a":1}');
+  assert.deepEqual(JSON.parse(replies[1]), { value: 2, console: 'hi\n' });
+  assert.deepEqual(Object.keys(JSON.parse(replies[2])).sort(), ['mode', 'mtimeMs', 'size', 'type']);
+  assert.deepEqual(JSON.parse(replies[2]).size, 3);
+  assert.deepEqual(JSON.parse(replies[3]), { error: 'boom' });
 });
 
 test('a provider error surfaces with the key redacted and the turn fails', async (t) => {
@@ -165,7 +184,7 @@ test('the default surface offers run_code alone and its verbs reach every tool',
   writeFileSync(join(root, 'in.txt'), 'alpha line\n');
   await session.prompt('use the verbs');
   assert.deepEqual(provider.requests[0].body.tools.map((tool) => tool.function.name), ['run_code']);
-  assert.deepEqual(JSON.parse(toolMessages(provider.requests[1].body)[0].content).value, { read: true, shell: true, published: `published site from ${root}` });
+  assert.deepEqual(JSON.parse(toolMessages(provider.requests[1].body)[0].content), { read: true, shell: true, published: `published site from ${root}` });
 });
 
 test('plan mode under the default surface offers run_code with only the read verbs', async (t) => {

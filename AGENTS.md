@@ -27,6 +27,24 @@ The gm agent extracted from thebird-almostnode (`web/gm-*.js`) so it runs on a N
 - The tests drive everything through `test/support/fake-provider.js`, a scripted SSE provider usable as `host.fetch` or as a local HTTP server.
 - File reads are de-duplicated per session: a second `read_file` of an unchanged file returns a short "unchanged" note, so tests that read twice must read different files.
 
+## Reply shapes
+
+A run_code reply is the verb's value alone: a success is its JSON value, `console` appears only when the body printed, `console_dropped` only when lines were dropped, and `notice` only on the batch notice. A failure is `{"error": "..."}`. A host verb returns its fields without an `ok` wrapper; a failed verb returns `{ok: false, error}` and does not stop the body.
+
+Sizes in characters of the reply text, measured by calling the run_code tool directly on the Node host (before: the nested `{ok, value: {ok, ...}, console, console_dropped}` envelope; after: the value alone):
+
+| Shape | Before | After |
+| --- | --- | --- |
+| `fs_stat` | 131 | 68 |
+| `fs_exists` | 78 | 4 |
+| `fs_readdir` | 1121 | 1056 |
+| `value_object` | 70 | 17 |
+| `console_line` | 58 | 28 |
+| `error_case` | 60 | 16 |
+| `unknown_verb` | 74 | 30 |
+
+The third single-call body in a row adds the batch notice, so `fs_readdir` in the measurement carries it. This is the ceiling: a new reply shape must not exceed its recorded size.
+
 ## Rules
 
 - No comments in code; explanations go here.

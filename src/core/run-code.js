@@ -18,7 +18,7 @@ const HOST_VERBS = [
   { name: 'fs_copy', description: 'Copy a file, or a tree when recursive.', properties: { from: { type: 'string' }, to: { type: 'string' }, recursive: { type: 'boolean' } }, required: ['from', 'to'] },
 ];
 
-const reply = (fields) => ({ ok: true, ...fields });
+const reply = (fields) => fields;
 
 const hostError = (error) => {
   const message = String(error?.message ?? error);
@@ -48,19 +48,19 @@ const hostVerbImpl = (host) => {
     process_info: async () => {
       const snapshot = host.localState?.();
       const workspace = host.workspace ?? '/workspace';
-      return reply({ cwd: snapshot?.run?.cwd ?? workspace, argv: [], execPath: 'gm', pid: 1, platform: 'browser', version: '', release: '', homedir: host.home ?? workspace, tmpdir: '/tmp', tz: Intl.DateTimeFormat().resolvedOptions().timeZone ?? '', parallelism: globalThis.navigator?.hardwareConcurrency ?? 1, env: {}, ...(host.processInfo?.() ?? {}) });
+      return { cwd: snapshot?.run?.cwd ?? workspace, argv: [], execPath: 'gm', pid: 1, platform: 'browser', version: '', release: '', homedir: host.home ?? workspace, tmpdir: '/tmp', tz: Intl.DateTimeFormat().resolvedOptions().timeZone ?? '', parallelism: globalThis.navigator?.hardwareConcurrency ?? 1, ...(host.processInfo?.() ?? {}) };
     },
-    fs_exists: withFields(['path'], async ({ path }) => reply({ exists: (await op({ op: 'stat', path })).exists })),
+    fs_exists: withFields(['path'], async ({ path }) => (await op({ op: 'stat', path })).exists),
     fs_stat: withFields(['path'], async ({ path }) => {
       const info = await op({ op: 'stat', path });
       if (!info.exists) return { ok: false, code: 'ENOENT', error: `ENOENT: no such file or directory: ${info.path}` };
-      return reply({ type: info.type, size: info.size, mode: info.mode, mtimeMs: info.mtimeMs });
+      return { type: info.type, size: info.size, mode: info.mode, mtimeMs: info.mtimeMs };
     }),
-    fs_read: withFields(['path'], async ({ path }) => reply({ base64: (await op({ op: 'readBase64', path })).base64 })),
+    fs_read: withFields(['path'], async ({ path }) => (await op({ op: 'readBase64', path })).base64),
     fs_write: withFields(['path', 'base64'], async ({ path, base64, ...rest }) => reply(void (await op({ op: 'write', path, base64, ...flags(rest, ['append']) })))),
     fs_readdir: withFields(['path'], async ({ path }) => {
       const listing = await op({ op: 'list', path });
-      return reply({ entries: listing.entries.map((entry, index) => ({ name: entry.replace(/\/$/, ''), type: listing.kinds[index] })) });
+      return listing.entries.map((entry, index) => ({ name: entry.replace(/\/$/, ''), type: listing.kinds[index] }));
     }),
     fs_mkdir: withFields(['path'], async ({ path, ...rest }) => reply(void (await op({ op: 'mkdir', path, ...flags(rest, ['recursive']) })))),
     fs_remove: withFields(['path'], async ({ path, ...rest }) => reply(void (await op({ op: 'remove', path, ...flags(rest, ['recursive', 'force']) })))),
@@ -192,11 +192,10 @@ export const createRunCodeTool = (host, siblings, { hostVerbs = HOST_VERBS.map((
       }
       remaining = () => 0;
       consecutiveSingle = calls === 1 ? consecutiveSingle + 1 : 0;
-      const envelope = outcome.ok ? { ok: true, value: outcome.value, console: outcome.console, console_dropped: outcome.console_dropped } : { ok: false, error: outcome.error, console: outcome.console, console_dropped: outcome.console_dropped };
-      if (outcome.ok && consecutiveSingle >= 3) envelope.notice = BATCH_NOTICE;
-      const text = JSON.stringify(envelope);
-      if (!outcome.ok) failure(text);
-      return text;
+      const extra = { ...(outcome.console ? { console: outcome.console } : {}), ...(outcome.console_dropped ? { console_dropped: outcome.console_dropped } : {}) };
+      if (!outcome.ok) failure(JSON.stringify({ error: outcome.error, ...extra }));
+      if (outcome.ok && consecutiveSingle >= 3) extra.notice = BATCH_NOTICE;
+      return Object.keys(extra).length === 0 ? JSON.stringify(outcome.value ?? null) : JSON.stringify({ value: outcome.value ?? null, ...extra });
     },
   };
 };
