@@ -39,11 +39,12 @@ const superagentToolsOf = (host) => {
   return host.superagentTools();
 };
 
-export const createGmSession = async ({ host, settings = gmSettings(), resume = null, onEvent = () => {}, tools, extraTools, profiles, store = createSessionStore(host), interactive = true, permissionMode = 'yolo', surface = host?.surface ?? 'code', scope = host?.scope ?? 'full', sessionId = null, eventSources = host?.eventSources ?? [], verification = host?.verification } = {}) => {
+export const createGmSession = async ({ host, settings = gmSettings(), resume = null, onEvent = () => {}, tools, extraTools, profiles, store = createSessionStore(host), interactive = true, permissionMode = 'yolo', surface = host?.surface ?? 'code', scope = host?.scope ?? 'full', sessionId = null, eventSources = host?.eventSources ?? [], verification = host?.verification, hub = host?.eventHub ?? null } = {}) => {
   if (surface !== 'code' && surface !== 'all') throw new TypeError('surface must be code or all');
   if (scope !== 'full' && scope !== 'superagent') throw new TypeError('scope must be full or superagent');
   resolveProvider(settings);
-  const eventRegistry = createSourceRegistry(eventSources);
+  const eventRegistry = hub ? hub.registry : createSourceRegistry(eventSources);
+  if (hub) for (const definition of eventSources) if (!eventRegistry.has(definition.name)) eventRegistry.register(definition);
   const systemPrompt = scope === 'full' ? `${systemPromptFor(host)}\n\n${CAPABILITIES_PROMPT}` : systemPromptFor(host);
   const workspace = host?.workspace ?? '/workspace';
   const record = resume === null ? null : resume === 'latest' ? await store.latest().then((entry) => (entry ? store.load(entry.id) : null)) : await store.load(resume);
@@ -67,28 +68,47 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
     if (active) active.steer(text);
     else session.prompt(text).catch(() => {});
   };
-  const wake = (text) => (active ? Promise.resolve(active.steer(text)) : session.prompt(text));
+  let starting = false;
+  const pendingSteers = [];
+  const wake = (text) => {
+    if (active) return Promise.resolve(active.steer(text));
+    if (starting) return Promise.resolve(pendingSteers.push(text));
+    return session.prompt(text);
+  };
   const runCodeNow = async (body) => {
     const tool = hostTools.find((candidate) => candidate.name === 'run_code');
     if (!tool) throw new Error('run_code is not offered in this scope');
     return tool.execute({ body }, {});
   };
-  const eventBus = createEventBus({ host, path: `${host.sessionDir ?? `${workspace}/.gm/sessions`}/events.json`, actions: {
-    prompt: ({ sub, source }) => wake(`<scheduled-follow-up job="${sub.id}" reason="${source === 'timer' ? 'interval' : `event:${source}`}">\n${sub.action.prompt}\n</scheduled-follow-up>`),
-    run_code: ({ sub }) => runCodeNow(sub.action.body),
-    notify: ({ sub }) => {
-      onEvent({ type: 'notification', text: sub.action.message });
-      host?.notify?.(sub.action.message);
+  const followUp = (sub, source) => `<scheduled-follow-up job="${sub.id}" reason="${source === 'timer' ? 'interval' : `event:${source}`}">\n${sub.action.prompt}\n</scheduled-follow-up>`;
+  const notify = (message) => {
+    onEvent({ type: 'notification', text: message });
+    host?.notify?.(message);
+  };
+  const eventFailed = (error, sub) => onEvent({ type: 'event.error', sub: sub.id, error: String(error?.message ?? error) });
+  const eventWork = new Set();
+  const trackEvent = (promise, sub) => {
+    const entry = promise.catch((error) => eventFailed(error, sub)).finally(() => eventWork.delete(entry));
+    eventWork.add(entry);
+  };
+  const eventBus = hub ? hub.bus : createEventBus({ host, path: `${host.sessionDir ?? `${workspace}/.gm/sessions`}/events.json`, actions: {
+    prompt: ({ sub, source }) => {
+      trackEvent(wake(followUp(sub, source)), sub);
     },
+    run_code: ({ sub }) => {
+      trackEvent(runCodeNow(sub.action.body), sub);
+    },
+    notify: ({ sub }) => notify(sub.action.message),
   } });
-  const scheduler = createScheduler({ bus: eventBus });
+  const detachHub = hub ? hub.attach(() => id, { prompt: wake, runCode: runCodeNow, notify: (sub) => notify(sub.action.message) }) : () => {};
+  const scheduler = createScheduler({ bus: eventBus, owner: () => id });
   const observedEvent = (event) => {
     eventBus.touch();
     if (event.type === 'transport.retry' && /HTTP 429|limit/i.test(String(event.error ?? ''))) eventBus.emit('rate-limit', { provider: engine?.provider?.name ?? 'provider', error: String(event.error) }).catch(() => {});
     if (event.type === 'transport.fallback') eventBus.emit('model-change', { from: event.from, to: event.to }).catch(() => {});
     onEvent(event);
   };
-  if (!tools && scope === 'full') hostTools.push(...scheduleTools(scheduler), ...eventTools(eventBus, eventRegistry));
+  if (!tools && scope === 'full') hostTools.push(...scheduleTools(scheduler), ...eventTools(eventBus, eventRegistry, { owner: () => id }));
   if (!tools && scope === 'full') hostTools.push(createAgentTool({ host, rootTools: () => hostTools, engineOptions: (model) => engineBase(model), deliver, profiles, systemPrompt, onDone: (name) => eventBus.emit('subagent-done', { agent: name }).catch(() => {}) }));
   const schedulerTimer = setInterval(() => {
     scheduler.tick().catch(() => {});
@@ -166,11 +186,20 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
     schedule: scheduler,
     events: eventBus,
     addEventSource: (definition) => eventRegistry.register(definition),
+    async emitEvent(source, event = {}) {
+      if (!eventRegistry.has(source)) throw new TypeError(`unknown event source "${source}"; registered sources: ${eventRegistry.names().join(', ')}`);
+      return eventBus.emit(source, event);
+    },
+    runCode: (body) => runCodeNow(body),
+    async eventsIdle() {
+      while (eventWork.size > 0) await Promise.all([...eventWork]);
+    },
     offered: () => offeredTools().map((tool) => tool.name),
     title: () => title,
     planMode: () => plan,
     messageCount: () => engine.messages.length,
     async *stream(text) {
+      starting = true;
       publishGmStatus({ state: 'running', activity: 'thinking', model: modelLabel(engine.provider) });
       undo.begin();
       run = createRun({ host, task: text, verification, shell: hostTools.some((tool) => tool.name === 'Bash') });
@@ -178,6 +207,8 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
       await run.begin(schemaOf());
       const turn = engine.prompt(text);
       active = turn;
+      starting = false;
+      for (const queued of pendingSteers.splice(0)) turn.steer(queued);
       let failure = null;
       try {
         for await (const event of turn) {
@@ -201,6 +232,7 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
         failure = error;
       } finally {
         active = null;
+        starting = false;
         if (run) await run.finish(lastAssistantText(engine.messages)).catch(() => {});
         run = null;
         publishGmStatus({ state: 'idle', activity: null, turns: userIndexes(engine.messages).length });
@@ -287,6 +319,7 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
       return path;
     },
     close() {
+      detachHub();
       clearInterval(schedulerTimer);
       active?.cancel();
       engine.close();

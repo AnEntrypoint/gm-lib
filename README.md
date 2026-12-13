@@ -96,9 +96,38 @@ session.addEventSource(source); // or register one later, when a panel or tab ap
 session.events.emit('tab-title', { value: 'Marrow chat' }); // the host fires its source
 ```
 
-A source registered later is in the agent's instructions from the next turn, and `events_sources()` lists what is registered now.
+A source registered later is in the agent's instructions from the next turn, and `events_sources()` lists what is registered now. A host with no session in hand, or that must fire between sessions, uses the event hub below.
 
 Subscriptions persist in `<session folder>/events.json`, through the host's `fsOp`, and survive a reload. Every firing is appended to `events.json.log`, which rotates to `events.json.log.1` at 1 MB. A source fires at most 10 times a minute per subscription and 60 times a minute in all, and an identical event within a second is fired once. The bus is also exported for hosts that run their own loop: `createEventBus`, `createSourceRegistry`, `sourceInstructions`.
+
+## Hosts: firing sources and waking the agent
+
+A host is the page or program around the session. It has three jobs, all through one object, the event hub (`createEventHub`): register its own sources, push occurrences into them from anywhere (a terminal exit, a file change, a Birdman tab event), and decide how a due or fired subscription wakes the agent when no session is open.
+
+```js
+import { createEventHub, createGmSession } from 'gm-lib';
+
+const hub = createEventHub({
+  host,                          // the same host the sessions use; subscriptions live in <session folder>/events.json
+  settings,                      // used to resume a saved session when an event wakes it
+  eventSources: [source],        // or hub.addSource(source) at any time; hub.removeSource(name) when a panel closes
+  sessionOptions: { interactive: false },
+  // openSession: async ({ sessionId, hub }) => session,  // optional: how a closed session is opened
+  // wake: async (request) => {},                         // optional: replaces the whole wake (see below)
+  // onError: (error, request) => {},                     // a wake that failed; the default calls host.notify
+});
+host.eventHub = hub;             // sessions take it from the host, or pass createGmSession({ hub })
+await hub.start();               // ticks every second (intervalMs), unref'd; hub.stop() / await hub.close()
+
+await hub.emit('terminal-exit', { code: 1 });   // fire a source from outside any turn
+```
+
+- `hub.emit(source, event)` returns the ids of the subscriptions that fired. It works with no session open, throws for a source nobody registered (a typo is not silently dropped), and returns as soon as the actions are started: a `prompt` action does not hold the caller for the model turn. `await hub.idle()` waits for the wakes in flight. `session.emitEvent(source, event)` is the same call for a session without a hub, and `await session.eventsIdle()` its `idle`.
+- A subscription remembers the session that created it. When it is due or fired: an open session that owns it takes the prompt (a turn already running is steered with it, one that is starting queues it); otherwise the hub opens that session, runs the prompt as a new turn, and closes it again. A wake for a session that no longer exists fails loud (`onError`, `host.notify`, a `wake-failed` line in `events.json.log`) and never starts a fresh session. A subscription from an older file with no owner goes to any open session, else the latest saved one, else a fresh one. `notify` actions never open a session: they call `host.notify`.
+- The default wake calls `openSession({ sessionId, hub })`, which by default is `createGmSession({ host, settings, hub, resume: sessionId ?? 'latest', ...sessionOptions })`. A Node host uses that as it is. A browser host that has its own UI session passes `wake(request)` instead: `request` is `{ kind: 'prompt' | 'run_code', session, sub, source, event, text | body, open }` (`open()` opens the session the default way), and it is called only when no open session owns the subscription.
+- The 10 minute schedule: `schedule_add({ every: '10m', prompt })` is a timer subscription. With the hub started, the prompt runs as a new turn of the session that scheduled it every 10 minutes, whether or not that session is open. A schedule that came due while nothing ran fires once on `start()`, not once per missed interval. The hub is the only writer of `events.json` in its process; run one hub per session folder.
+- `idle` subscriptions use one activity clock for the whole hub.
+- On the Node host, `gm events watch` in a project folder runs a hub for it until Ctrl-C (`--once` runs what is due and exits, for cron), waking the saved sessions that own the due subscriptions; `runEventsWatch` from `gm-lib/node` is the same thing for code.
 
 ## From an MCP client
 

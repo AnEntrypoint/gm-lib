@@ -9,6 +9,7 @@ import { createNodeTerminal, runNodeTui } from './terminal.js';
 import { loadNodeSettings } from './settings.js';
 import { runNodePrint } from './print.js';
 import { runGateCommand } from './gate.js';
+import { runEventsWatch } from './watch.js';
 import { runMcpServer } from './mcp.js';
 import { createSuperagent, createSuperagentTools, runSuperagentCommand } from './superagent.js';
 
@@ -23,6 +24,7 @@ export const USAGE = `usage: gm [options] [prompt]
        gm check                show the provider, model and tools
        gm mcp                  serve run_code and finish over stdio as a standard MCP server
        gm superagent <verb>    dispatch peers: list, start, status, resume, instruct, journal, stop, cycle, decisions, house, watch
+       gm events watch [--once]  wake saved sessions when their schedules and event subscriptions fire; --once runs what is due and exits
 
 options:
   -p, --print <prompt>        non-interactive: one turn, then exit (reads stdin when no prompt is given)
@@ -42,7 +44,7 @@ options:
   -h, --help`;
 
 const VALUED = { '-p': 'print', '--print': 'print', '-r': 'resume', '--resume': 'resume', '-m': 'model', '--model': 'model', '--base-url': 'baseUrl', '--env-file': 'envFile', '--cwd': 'cwd', '--permission-mode': 'permissionMode', '--surface': 'surface', '--verification': 'verification', '--session': 'sessionId', '--scope': 'scope' };
-const FLAGS = { '-c': 'continue', '--continue': 'continue', '--trace': 'trace', '-v': 'version', '--version': 'version', '-h': 'help', '--help': 'help' };
+const FLAGS = { '--once': 'once', '-c': 'continue', '--continue': 'continue', '--trace': 'trace', '-v': 'version', '--version': 'version', '-h': 'help', '--help': 'help' };
 
 export const parseArgs = (argv) => {
   const options = { words: [] };
@@ -119,6 +121,9 @@ export const main = async (argv = process.argv.slice(2), { stdin = process.stdin
       const records = await createSessionStore(createNodeHost({ root, env })).list();
       stdout.write(records.length ? `${records.map((record) => `${record.id}  ${record.turns} turns  ${record.title}`).join('\n')}\n` : 'no saved sessions\n');
       return 0;
+    }
+    if (!options.print && command === 'events' && options.words.length === 2 && options.words[1] === 'watch') {
+      return await runEventsWatch({ host: createNodeHost({ ...hostOptions, scope: options.scope ?? 'full' }), settings, once: options.once === true, stdout, stderr });
     }
     if (!options.print && command === 'check' && options.words.length === 1) {
       const provider = resolveProvider(settings);

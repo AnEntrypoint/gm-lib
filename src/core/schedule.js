@@ -12,7 +12,7 @@ const toJob = (sub) => ({
   lastFiredAt: sub.lastFiredAt,
 });
 
-export const createScheduler = ({ bus, host, path, deliver, now, random }) => {
+export const createScheduler = ({ bus, host, path, deliver, now, random, owner = () => null }) => {
   const store = bus ?? createEventBus({ host, path, actions: { prompt: ({ sub, source }) => deliver(sub.action.prompt, { job: sub.id, reason: source === 'timer' ? 'interval' : `event:${source}` }) }, now, random });
   return {
     path: store.path,
@@ -21,7 +21,7 @@ export const createScheduler = ({ bus, host, path, deliver, now, random }) => {
       if (typeof prompt !== 'string' || prompt.trim() === '') throw new TypeError('prompt must be a non-empty string');
       if ((every === undefined) === (event === undefined)) throw new TypeError('give exactly one of every (a duration) or event ({ type, match })');
       if (event !== undefined && (typeof event !== 'object' || event === null || typeof event.type !== 'string' || event.type === '')) throw new TypeError('event must be { type, match? }');
-      const sub = await store.on({ id, source: event === undefined ? 'timer' : event.type, every, filter: event?.match ? { value: event.match } : null, action: { type: 'prompt', prompt } });
+      const sub = await store.on({ id, session: owner(), source: event === undefined ? 'timer' : event.type, every, filter: event?.match ? { value: event.match } : null, action: { type: 'prompt', prompt } });
       return toJob(sub);
     },
     remove: (id) => store.off(id),

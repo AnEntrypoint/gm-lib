@@ -10,6 +10,7 @@ export { createGmHostTools, GM_TOOL_NAMES, applyEdit } from './core/tools.js';
 export { createFileTools, absolutePath, shownPath, pathsFor, WORKSPACE } from './core/file-tools.js';
 export { createFsOps } from './core/fs-ops.js';
 export { createScheduler, scheduleTools } from './core/schedule.js';
+export { createEventHub, followUpText } from './core/event-hub.js';
 export { createEventBus, createSourceRegistry, sourceInstructions, eventTools, BUILT_IN_SOURCES, everyMs } from './core/events.js';
 export { createBashTool, createAskTool, BASH_DESCRIPTION } from './core/shell-tools.js';
 export { createRunCodeTool } from './core/run-code.js';
