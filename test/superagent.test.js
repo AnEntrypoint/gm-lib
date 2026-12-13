@@ -155,3 +155,14 @@ test('nothing under src names the hyperagent project', () => {
   walk(SRC);
   assert.deepEqual(offenders, []);
 });
+
+test('reconcile lists decisions cited but missing, waiting ones, and ledger lines nothing cites', async (t) => {
+  const fx = fixture(t);
+  mkdirSync(join(fx.ws, 'specs', 'queue'), { recursive: true });
+  writeFileSync(join(fx.ws, 'specs', 'queue', 'alpha.md'), '1. wait for D2 before the release\n2. D9 decides the layout\n');
+  writeFileSync(join(fx.ws, 'specs', 'decisions.md'), '- D1 2026-12-13 unused question | options: a | recommended: a | blocks: none\n- D2 2026-12-13 release timing | options: a, b | recommended: a | blocks: alpha\n');
+  const reconciled = JSON.parse((await sa(['reconcile'], fx.env, fx.ws)).stdout);
+  assert.deepEqual(reconciled.missingFromLedger, [{ decision: 'D9', cited: ['alpha.md'] }]);
+  assert.deepEqual(reconciled.waiting, [{ decision: 'D2', cited: ['alpha.md'] }]);
+  assert.deepEqual(reconciled.unreferenced, ['D1']);
+});

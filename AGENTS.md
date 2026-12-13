@@ -76,7 +76,7 @@ A turn is a run (`src/core/run.js`). It opens with `begin` (which locks a hash o
 
 ## Gate
 
-`gm gate run <label> [--tree T] [--force] [--detach] -- <command>` runs a ticket in the workspace. A label starts with the project name and a dash, and a label that already passed on its tree prints `CACHED` and runs nothing (`--force` reruns). Every ticket ends with a `<PART>_DONE <exit code>` line. `GM_GATE_SLOTS` (default 1) bounds the tickets that run at once; a waiting ticket holds no slot. `--detach` returns the ticket id; `gm gate wait <id> [--timeout ms]` exits 124 when the wait times out (not success), `gm gate stop <id>` kills the ticket's process group and records it cancelled, and `gm gate list` and `gm gate history [n]` read `~/.gm/gate`. A failed ticket is never recorded as passed. The tree defaults to the short git HEAD, or `untracked` outside a repository.
+`gm gate run <label> [--tree T] [--force] [--detach] -- <command>` runs a ticket in the workspace. A label starts with the project name and a dash, and a label that already passed on its tree prints `CACHED` and runs nothing (`--force` reruns). Every ticket ends with a `<PART>_DONE <exit code>` line. `GM_GATE_SLOTS` (default 1) bounds the tickets that run at once; a waiting ticket holds no slot. `--detach` returns the ticket id; `gm gate wait <id> [--timeout ms]` exits 124 when the wait times out (not success), `gm gate stop <id>` kills the ticket's process group and records it cancelled, and `gm gate list` and `gm gate history [n]` read `~/.gm/gate`. A failed ticket is never recorded as passed. `gm gate wake [--timeout ms]` returns the first open ticket that leaves the gate and exits 124 when none does in time. The tree defaults to the short git HEAD, or `untracked` outside a repository.
 
 ## Superagent
 
@@ -89,11 +89,18 @@ A turn is a run (`src/core/run.js`). It opens with `begin` (which locks a hash o
 - `house [--dry-run]` removes stale busy locks and gate results older than a day, and names each one.
 - `--scope superagent` makes the root agent offer only `list_projects`, `start`, `cycle`, `stop`, `status`, `instruct` and `journal`, with `ORCHESTRATE_RULES` (`src/core/orchestrate.js`) as its system prompt. Peers are ordinary gm sessions, so they offer run_code alone.
 - The root's `cycle` tool is an addition to the six named in the spec: the orchestrate rules begin with the one-call state read, so the root needs it.
+- `reconcile` compares the `D<n>` numbers cited in the queue and spec files with `specs/decisions.md`: cited but missing, cited and waiting, and ledger lines nothing cites.
 - Nothing under `src` names the other dispatcher; `test/superagent.test.js` checks it.
 
 ## Provider events
 
-A model's tool-call arguments stream as `tool_args_delta` events (`{ name, index, delta }`), one per chunk the provider sends, before the `tool_start` that carries the parsed input. The chunks join to the full JSON arguments. A key-limit refusal (402, or a 403 that names a limit) moves to the next model at once; a 429 or a 5xx is retried on the same model with a bounded wait. Auto ranks the callable models and, for a key with no credit, uses free models that offer tools only. `test/provider.test.js` witnesses each path.
+A model's tool-call arguments stream as `tool_args_delta` events (`{ id, name, index, delta }`; `id` is the call id, null until the provider sends it), one per chunk the provider sends, before the `tool_start` that carries the parsed input. The chunks join to the full JSON arguments.
+
+Usage: `inputTokens` excludes cached input, which is reported as `cacheReadTokens`; a session's context count adds the cache reads and writes back. Anthropic's `message_delta` reports only the fields it carries, so its `inputTokens` from `message_start` survives. A chat model's reasoning is returned as `reasoning`, stored on the assistant message, and sent back as `reasoning_content` on later requests (Anthropic thinking blocks are not replayed: they need signatures the library does not keep). A tool may return `{ type: 'gm.tool-content', blocks }` with `text` and `image` (`mediaType`, `data` base64) blocks; each protocol encodes them. `auto` with no model list uses the configured fallbacks. A key-limit refusal (402, or a 403 that names a limit) moves to the next model at once; a 429 or a 5xx is retried on the same model with a bounded wait. Auto ranks the callable models and, for a key with no credit, uses free models that offer tools only. `test/provider.test.js` witnesses each path.
+
+## Install witness
+
+`npm install --prefix <scratch> github:AnEntrypoint/gm-lib` installed the package from `main` (one package added), and `<scratch>/node_modules/.bin/gm --version` printed `gm-lib 0.1.0`. It needs network, so the suite does not run it; `test/readme.test.js` checks the packed tarball instead.
 
 ## Rules
 

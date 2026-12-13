@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { cpus, freemem, loadavg, totalmem } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineTool } from '../core/common.js';
 import { validateSessionId } from '../core/session.js';
@@ -136,6 +136,24 @@ export const createSuperagent = ({ root, home, env = process.env, projectsRoot =
     journal: (name, count = 10) => linesOf(journalOf(name)).slice(-count),
     list: () => ({ peers: Object.keys(peers()), projects: namesIn(projectsRoot, (name) => existsSync(join(projectsRoot, name, 'AGENTS.md')) || existsSync(join(projectsRoot, name, '.git'))) }),
     decisions,
+    reconcile() {
+      const ledger = decisions().map((line) => Number(/^- D(\d+) /.exec(line)[1]));
+      const cited = new Map();
+      const sources = [...namesIn(join(root, 'specs', 'queue'), (file) => file.endsWith('.md')).map((file) => join(root, 'specs', 'queue', file)), ...namesIn(join(root, 'specs'), (file) => file.endsWith('.md') && file !== 'decisions.md').map((file) => join(root, 'specs', file))];
+      for (const path of sources) {
+        if (!existsSync(path)) continue;
+        for (const match of readFileSync(path, 'utf8').matchAll(/\bD(\d+)\b/g)) {
+          const number = Number(match[1]);
+          cited.set(number, [...(cited.get(number) ?? []), basename(path)]);
+        }
+      }
+      const found = (number) => ({ decision: `D${number}`, cited: [...new Set(cited.get(number))] });
+      return {
+        missingFromLedger: [...cited.keys()].filter((number) => !ledger.includes(number)).map(found),
+        waiting: [...cited.keys()].filter((number) => ledger.includes(number)).map(found),
+        unreferenced: ledger.filter((number) => !cited.has(number)).map((number) => `D${number}`),
+      };
+    },
     cycle() {
       const gate = createGate({ root, home, env, out: () => {} });
       const tickets = gate.list();
@@ -207,6 +225,7 @@ export const runSuperagentCommand = async (argv, { root, home, env = process.env
     } else if (verb === 'journal') for (const entry of superagent.journal(rest[0], Number(rest[1] ?? 10))) stdout.write(`${JSON.stringify(entry)}\n`);
     else if (verb === 'stop') show(superagent.stop(rest[0]));
     else if (verb === 'cycle') show(superagent.cycle());
+    else if (verb === 'reconcile') show(superagent.reconcile());
     else if (verb === 'decisions') for (const line of superagent.decisions()) stdout.write(`${line}\n`);
     else if (verb === 'house') show(superagent.house({ dryRun: rest.includes('--dry-run') }));
     else if (verb === 'watch') {

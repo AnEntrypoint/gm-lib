@@ -88,3 +88,16 @@ test('list and history show each ticket with its tree and status', async (t) => 
   const history = await gate(root, env, ['history', '5']);
   assert.match(history.stdout, /^proj-hist v9 passed 0 /);
 });
+
+test('wake returns the first ticket that leaves the gate, and the next one on the following wake', async (t) => {
+  const { root, env } = setup(t);
+  const first = (await gate(root, env, ['run', 'proj-w1', '--tree', 'v1', '--detach', '--', 'sleep 0.5; echo W1 >> wake.txt'])).stdout.trim();
+  const second = (await gate(root, env, ['run', 'proj-w2', '--tree', 'v1', '--detach', '--', 'sleep 1; echo W2 >> wake.txt'])).stdout.trim();
+  const woke = await gate(root, env, ['wake', '--timeout', '20000']);
+  assert.equal(woke.code, 0);
+  assert.match(woke.stdout, new RegExp(`^${first} passed 0\\n$`));
+  const next = await gate(root, env, ['wake', '--timeout', '20000']);
+  assert.match(next.stdout, new RegExp(`^${second} passed 0\\n$`));
+  const none = await gate(root, env, ['wake', '--timeout', '0']);
+  assert.equal(none.code, 124);
+});

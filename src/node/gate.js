@@ -137,7 +137,20 @@ export const createGate = ({ root, home, env = process.env, out = (text) => proc
       if (!existsSync(historyPath)) return [];
       return readFileSync(historyPath, 'utf8').trim().split('\n').filter(Boolean).slice(-count).map((line) => JSON.parse(line));
     },
-    holderAlive: (ticket) => ticket.pid !== undefined && alive(ticket.pid),
+    async wake(timeoutMs) {
+      const open = () => readdirSync(join(dir, 'tickets')).map((file) => file.slice(0, -5)).filter((id) => !FINAL.includes(readTicket(id).status));
+      const watched = open();
+      if (watched.length === 0) return null;
+      const until = Date.now() + timeoutMs;
+      for (;;) {
+        for (const id of watched) {
+          const ticket = readTicket(id);
+          if (FINAL.includes(ticket.status)) return ticket;
+        }
+        if (Date.now() >= until) return null;
+        await sleep(100);
+      }
+    },
   };
 };
 
@@ -170,6 +183,15 @@ export const runGateCommand = async (argv, { root, home, env = process.env, stdo
       return ticket.status === 'passed' ? 0 : ticket.exitCode || 1;
     }
     if (verb === 'stop') return gate.stop(rest[0]) ? 0 : 1;
+    if (verb === 'wake') {
+      const ticket = await gate.wake(Number(flagValue(rest, '--timeout') ?? 600000));
+      if (ticket === null) {
+        stdout.write('no open ticket left the gate\n');
+        return 124;
+      }
+      stdout.write(`${ticket.id} ${ticket.status} ${ticket.exitCode}\n`);
+      return ticket.status === 'passed' ? 0 : ticket.exitCode || 1;
+    }
     if (verb === 'list') {
       for (const ticket of gate.list()) stdout.write(`${ticket.id} ${ticket.status} ${ticket.tree} ${ticket.exitCode ?? ''}\n`);
       return 0;
