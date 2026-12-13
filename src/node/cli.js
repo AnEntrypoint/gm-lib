@@ -13,6 +13,7 @@ import { runMcpServer } from './mcp.js';
 import { createSuperagent, createSuperagentTools, runSuperagentCommand } from './superagent.js';
 
 const SURFACES = ['code', 'all'];
+const VERIFICATIONS = ['run', 'readback', 'off'];
 
 const VERSION = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
 
@@ -33,13 +34,14 @@ options:
       --cwd <dir>             workspace directory (default the current directory)
       --permission-mode <m>   ${PERMISSION_MODES.join(', ')} (default yolo)
       --surface <s>           code: run_code is the only tool offered, every other tool is a run_code verb (default); all: every tool is offered
+      --verification <v>      how a changed file is verified before a turn may finish: readback (default: read it back, or run a command that exits 0), run (a command that exits 0 or a passing test run), off
       --session <id>          with -p: start a new session with this id; refused when it exists
       --scope <s>             superagent (default): the root offers only the superagent tools; full: the root offers every tool
       --trace                 with -p, print each tool call to stderr
   -v, --version
   -h, --help`;
 
-const VALUED = { '-p': 'print', '--print': 'print', '-r': 'resume', '--resume': 'resume', '-m': 'model', '--model': 'model', '--base-url': 'baseUrl', '--env-file': 'envFile', '--cwd': 'cwd', '--permission-mode': 'permissionMode', '--surface': 'surface', '--session': 'sessionId', '--scope': 'scope' };
+const VALUED = { '-p': 'print', '--print': 'print', '-r': 'resume', '--resume': 'resume', '-m': 'model', '--model': 'model', '--base-url': 'baseUrl', '--env-file': 'envFile', '--cwd': 'cwd', '--permission-mode': 'permissionMode', '--surface': 'surface', '--verification': 'verification', '--session': 'sessionId', '--scope': 'scope' };
 const FLAGS = { '-c': 'continue', '--continue': 'continue', '--trace': 'trace', '-v': 'version', '--version': 'version', '-h': 'help', '--help': 'help' };
 
 export const parseArgs = (argv) => {
@@ -102,8 +104,12 @@ export const main = async (argv = process.argv.slice(2), { stdin = process.stdin
     stderr.write(`gm: --surface must be one of ${SURFACES.join(', ')}\n`);
     return 2;
   }
+  if (options.verification && !VERIFICATIONS.includes(options.verification)) {
+    stderr.write(`gm: --verification must be one of ${VERIFICATIONS.join(', ')}\n`);
+    return 2;
+  }
   const hostRoot = options.cwd ?? process.cwd();
-  const hostOptions = { root: hostRoot, env, superagentTools: () => createSuperagentTools(createSuperagent({ root: hostRoot, home: homedir(), env })), ...(options.surface ? { surface: options.surface } : {}), scope: options.scope ?? 'superagent' };
+  const hostOptions = { root: hostRoot, env, superagentTools: () => createSuperagentTools(createSuperagent({ root: hostRoot, home: homedir(), env })), ...(options.surface ? { surface: options.surface } : {}), ...(options.verification ? { verification: options.verification } : {}), scope: options.scope ?? 'superagent' };
   const settings = loadNodeSettings({ env, envFile: options.envFile ?? env.GM_ENV_FILE, overrides: { ...(options.model ? { GM_MODEL: options.model } : {}), ...(options.baseUrl ? { GM_BASE_URL: options.baseUrl } : {}) } });
   const resume = options.continue ? 'latest' : options.resume ?? null;
   const root = options.cwd ?? process.cwd();

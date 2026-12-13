@@ -2,6 +2,13 @@ import { createEphemeral } from './ephemeral.js';
 
 export const MAX_FINISH_REFUSALS = 3;
 const WRITE_TOOLS = new Set(['write_file', 'edit_file', 'fs_write', 'fs_copy', 'fs_rename', 'fs_remove']);
+const READ_TOOLS = new Set(['read_file', 'fs_read']);
+export const VERIFICATION_MODES = Object.freeze(['run', 'readback', 'off']);
+const CLEAR_HINT = {
+  run: ' Check each changed file by running a command that exits 0 after the last write (a test, a syntax check, a build), or a passing tdd_run.',
+  readback: ' Check each changed file by reading it back after its last write, or run a command that exits 0 (a test, a syntax check, a build) after it.',
+  off: '',
+};
 const RUN_ID = /^[A-Za-z0-9._-]{1,128}$/;
 
 export const newRunId = (random = Math.random) => `run-${Date.now().toString(36)}-${random().toString(36).slice(2, 8)}`;
@@ -15,7 +22,9 @@ export const schemaHash = (text) => {
   return hash.toString(16).padStart(8, '0');
 };
 
-export const createRun = ({ host, id = newRunId(), task = '' }) => {
+export const createRun = ({ host, id = newRunId(), task = '', verification = host.verification ?? 'readback', shell = true }) => {
+  if (!VERIFICATION_MODES.includes(verification)) throw new TypeError(`verification must be one of ${VERIFICATION_MODES.join(', ')}; got "${verification}"`);
+  const mode = verification === 'run' && !shell ? 'readback' : verification;
   if (!RUN_ID.test(id)) throw new TypeError('run id must be 1 to 128 letters, digits, ., _ or -');
   const workspace = host.workspace ?? '/workspace';
   const logPath = `${host.sessionDir ?? `${workspace}/.gm/sessions`}/runs/${id}.jsonl`;
@@ -26,13 +35,21 @@ export const createRun = ({ host, id = newRunId(), task = '' }) => {
   let locked = null;
   let startedAt = 0;
   let steps = 0;
-  const changed = new Set();
+  const changed = new Map();
+  const keyOf = (path) => {
+    const parts = [];
+    for (const part of String(path).split('/')) {
+      if (part === '..') parts.pop();
+      else if (part !== '' && part !== '.') parts.push(part);
+    }
+    return String(path).startsWith('/') ? `/${parts.join('/')}` : `${workspace}/${parts.join('/')}`;
+  };
   const record = (event) => host.fsOp({ op: 'write', path: logPath, append: true, content: `${JSON.stringify({ seq: ++seq, run: id, ...event })}\n` });
   const blockersOf = async (schema) => {
     const found = rows.filter((row) => !row.done).map((row) => `open row ${row.id} (${row.text})`);
     if (schema !== undefined && locked !== null && schemaHash(schema) !== locked) found.push('the tool surface changed since the run began (schema drift)');
     for (const name of await ephemeral.unmarked()) found.push(`unmarked asset ${name}`);
-    for (const path of changed) found.push(`changed file not verified after its last write: ${path}`);
+    if (mode !== 'off') for (const path of changed.values()) found.push(`changed file not verified after its last write: ${path}`);
     return found;
   };
   const run = {
@@ -94,12 +111,17 @@ export const createRun = ({ host, id = newRunId(), task = '' }) => {
       }
       refusals += 1;
       await record({ kind: 'finish-refused', refusal: refusals, blockers });
-      return `Finish is refused: ${blockers.join('; ')}. Close each open row with row_done, and for each unmarked asset call tdd_clean or add it again with keep set; then answer again.`;
+      return `Finish is refused: ${blockers.join('; ')}. Close each open row with row_done, and for each unmarked asset call tdd_clean or add it again with keep set.${CLEAR_HINT[mode]} Then answer again.`;
     },
     observe(name, input = {}, content = '', isError = false) {
       if (isError) return;
-      if (WRITE_TOOLS.has(name)) changed.add(String(input.path ?? input.to ?? ''));
-      if (name === 'Bash' && /"exit_code":\s*0/.test(String(content))) changed.clear();
+      if (WRITE_TOOLS.has(name)) {
+        const shown = String(input.to ?? input.path ?? '');
+        if (name === 'fs_remove' && mode !== 'run') changed.delete(keyOf(shown));
+        else changed.set(keyOf(shown), shown);
+      }
+      if (READ_TOOLS.has(name) && mode === 'readback') changed.delete(keyOf(input.path ?? ''));
+      if (name === 'Bash') changed.clear();
     },
     async step(names) {
       steps += 1;

@@ -39,7 +39,7 @@ const superagentToolsOf = (host) => {
   return host.superagentTools();
 };
 
-export const createGmSession = async ({ host, settings = gmSettings(), resume = null, onEvent = () => {}, tools, extraTools, profiles, store = createSessionStore(host), interactive = true, permissionMode = 'yolo', surface = host?.surface ?? 'code', scope = host?.scope ?? 'full', sessionId = null, eventSources = host?.eventSources ?? [] } = {}) => {
+export const createGmSession = async ({ host, settings = gmSettings(), resume = null, onEvent = () => {}, tools, extraTools, profiles, store = createSessionStore(host), interactive = true, permissionMode = 'yolo', surface = host?.surface ?? 'code', scope = host?.scope ?? 'full', sessionId = null, eventSources = host?.eventSources ?? [], verification = host?.verification } = {}) => {
   if (surface !== 'code' && surface !== 'all') throw new TypeError('surface must be code or all');
   if (scope !== 'full' && scope !== 'superagent') throw new TypeError('scope must be full or superagent');
   resolveProvider(settings);
@@ -173,7 +173,7 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
     async *stream(text) {
       publishGmStatus({ state: 'running', activity: 'thinking', model: modelLabel(engine.provider) });
       undo.begin();
-      run = createRun({ host, task: text });
+      run = createRun({ host, task: text, verification, shell: hostTools.some((tool) => tool.name === 'Bash') });
       eventBus.touch();
       await run.begin(schemaOf());
       const turn = engine.prompt(text);
