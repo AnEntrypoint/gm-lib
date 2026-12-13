@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { killTree } from './process-tree.js';
 
 const LABEL = /^[a-z0-9][a-z0-9-]*$/;
 const FINAL = ['passed', 'failed', 'cancelled'];
@@ -136,7 +137,7 @@ export const createGate = ({ root, home, env = process.env, out = (text) => proc
       if (ticket.status !== 'running' || ticket.childPid === undefined) return false;
       writeTicket({ ...ticket, cancelled: true });
       try {
-        process.kill(-ticket.childPid, 'SIGTERM');
+        killTree(ticket.childPid);
       } catch {}
       return true;
     },

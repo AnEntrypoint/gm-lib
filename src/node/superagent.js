@@ -4,6 +4,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSyn
 import { cpus, freemem, loadavg, totalmem } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { killTree } from './process-tree.js';
 import { defineTool } from '../core/common.js';
 import { validateSessionId } from '../core/session.js';
 import { createGate } from './gate.js';
@@ -116,7 +117,7 @@ export const createSuperagent = ({ root, home, env = process.env, projectsRoot =
     if (lock === null) return { name, stopped: false };
     if (alive(lock.pid)) {
       try {
-        process.kill(-lock.pid, 'SIGTERM');
+        killTree(lock.pid);
       } catch {}
     }
     rmSync(lockOf(name), { force: true });
