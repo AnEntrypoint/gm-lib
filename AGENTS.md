@@ -72,7 +72,7 @@ A turn is a run (`src/core/run.js`). It opens with `begin` (which locks a hash o
 - Test area: `gm.tdd_begin`, `gm.tdd_add({ name, body, keep })`, `gm.tdd_run`, `gm.tdd_clean` work in `work/ephemeral/<run>/`, which `tdd_begin` adds to `.gitignore`. Finish refuses an unmarked asset and names it; a kept asset stays.
 - Background runs are not part of the ledger: Bash refuses `run_in_background`, so no background run can be open.
 - Subagents have no run: their verbs that need one answer `no run is open`.
-- Audit discipline: `host.auditor = true` adds `AUDITOR_PROMPT` to the system prompt. It is off by default because the default agent is a general coding agent.
+- Audit discipline: `host.auditor = true` adds `AUDITOR_PROMPT` to the system prompt. The Node host sets it (decided: the Node agent runs under the auditor prompt); the core and the browser host do not, because thebird's prompt must stay byte-identical.
 - Process lesson: `node --test` sets `NODE_TEST_CONTEXT` for its children, and a nested `node --test` then prints no TAP. The test area runs with `env -u NODE_TEST_CONTEXT`.
 
 ## Gate
@@ -88,7 +88,7 @@ A turn is a run (`src/core/run.js`). It opens with `begin` (which locks a hash o
 - `cycle` reads the peers, the gate tickets, `specs/*.md`, the queue files `specs/queue/<peer>.md` (numbered lines) and `specs/decisions.md` (lines `- D<n> ...`), and the host memory, in one call. `decisions` lists the ledger.
 - `watch [--timeout ms]` returns the first turn or stop entry that any peer journals after it starts.
 - `house [--dry-run]` removes stale busy locks and gate results older than a day, and names each one.
-- `--scope superagent` makes the root agent offer only `list_projects`, `start`, `cycle`, `stop`, `status`, `instruct` and `journal`, with `ORCHESTRATE_RULES` (`src/core/orchestrate.js`) as its system prompt. Peers are ordinary gm sessions, so they offer run_code alone.
+- The CLI's root scope is `superagent` by default (decided); `--scope full` gives the root every tool. `--scope superagent` makes the root agent offer only `list_projects`, `start`, `cycle`, `stop`, `status`, `instruct` and `journal`, with `ORCHESTRATE_RULES` (`src/core/orchestrate.js`) as its system prompt. Peers are ordinary gm sessions, so they offer run_code alone.
 - The root's `cycle` tool is an addition to the six named in the spec: the orchestrate rules begin with the one-call state read, so the root needs it.
 - `reconcile` compares the `D<n>` numbers cited in the queue and spec files with `specs/decisions.md`: cited but missing, cited and waiting, and ledger lines nothing cites.
 - Nothing under `src` names the other dispatcher; `test/superagent.test.js` checks it.

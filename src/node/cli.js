@@ -32,7 +32,7 @@ options:
       --permission-mode <m>   ${PERMISSION_MODES.join(', ')} (default yolo)
       --surface <s>           code: run_code is the only tool offered, every other tool is a run_code verb (default); all: every tool is offered
       --session <id>          with -p: start a new session with this id; refused when it exists
-      --scope <s>             full (default), or superagent: the root offers only the superagent tools
+      --scope <s>             superagent (default): the root offers only the superagent tools; full: the root offers every tool
       --trace                 with -p, print each tool call to stderr
   -v, --version
   -h, --help`;
@@ -100,7 +100,7 @@ export const main = async (argv = process.argv.slice(2), { stdin = process.stdin
     return 2;
   }
   const hostRoot = options.cwd ?? process.cwd();
-  const hostOptions = { root: hostRoot, env, superagentTools: () => createSuperagentTools(createSuperagent({ root: hostRoot, home: homedir(), env })), ...(options.surface ? { surface: options.surface } : {}), ...(options.scope ? { scope: options.scope } : {}) };
+  const hostOptions = { root: hostRoot, env, superagentTools: () => createSuperagentTools(createSuperagent({ root: hostRoot, home: homedir(), env })), ...(options.surface ? { surface: options.surface } : {}), scope: options.scope ?? 'superagent' };
   const settings = loadNodeSettings({ env, envFile: options.envFile ?? env.GM_ENV_FILE, overrides: { ...(options.model ? { GM_MODEL: options.model } : {}), ...(options.baseUrl ? { GM_BASE_URL: options.baseUrl } : {}) } });
   const resume = options.continue ? 'latest' : options.resume ?? null;
   const root = options.cwd ?? process.cwd();
