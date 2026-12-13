@@ -55,3 +55,11 @@ test('the README states the CLI root default and the single-agent flag, and docu
   assert.match(readme, /`gm mcp`/);
   assert.match(readme, /Verified\./);
 });
+
+test('the README publishes the event registration API', () => {
+  const readme = readFileSync(join(ROOT, 'README.md'), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(readme, /## Event sources and triggers/);
+  assert.match(readme, /eventSources: \[\.\.\.\]/);
+  assert.match(readme, /session\.events\.emit\('tab-title'/);
+  assert.match(readme, /createEventBus/);
+});

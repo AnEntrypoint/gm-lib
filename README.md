@@ -69,6 +69,34 @@ gm.close();
 
 A host supplies the file, shell and model transport. `createNodeHost` uses the real filesystem and `bash`; a browser host uses its own. `extraTools` adds tools, which the model reaches as `run_code` verbs under the default surface.
 
+## Event sources and triggers
+
+A session has one event bus (`session.events`). The agent subscribes with `events_on`, cancels with `events_off` and lists with `events_list`; its instructions list every registered source with its fields and an example, so the agent can wire its own triggers.
+
+```js
+await events_on({ source: 'timer', every: '10m', action: { type: 'prompt', prompt: 'check the tab again' } });
+await events_on({ source: 'tool-failure', filter: { tool: 'Bash' }, action: { type: 'notify', message: 'a shell command failed' } });
+```
+
+An action is `{ type: 'prompt', prompt }` (the prompt runs as a new turn, or steers the running one), `{ type: 'run_code', body }` or `{ type: 'notify', message }`. A filter matches event fields: a string is a substring, anything else must be equal.
+
+Built-in sources: `timer` (`every` or `at`), `turn-end`, `tool-failure`, `rate-limit`, `model-change` and `subagent-done`.
+
+A host registers its own sources with a definition, and gives them to the session either as `createGmSession({ eventSources: [...] })` or as `host.eventSources`:
+
+```js
+const source = {
+  name: 'tab-title',                              // lowercase letters, digits and dashes
+  description: 'A browser tab title changed.',    // shown to the agent
+  fields: { value: { type: 'string', description: 'the new title' } },
+  example: 'events_on({ source: "tab-title", filter: { value: "Marrow" }, action: { type: "prompt", prompt: "read the tab" } })',
+};
+const session = await createGmSession({ host, settings, eventSources: [source] });
+session.events.emit('tab-title', { value: 'Marrow chat' }); // the host fires its source
+```
+
+Subscriptions persist in `<session folder>/events.json`, through the host's `fsOp`, and survive a reload. Every firing is appended to `events.json.log`. A source fires at most 10 times a minute per subscription and 60 times a minute in all, and an identical event within a second is fired once. The bus is also exported for hosts that run their own loop: `createEventBus`, `createSourceRegistry`, `sourceInstructions`.
+
 ## From an MCP client
 
 `gm mcp` serves two tools over stdio as a standard MCP server: `run_code` (a JavaScript body with the verbs in scope) and `finish` (ends the run with a witness; refused while a row is open or a changed file is unverified, and the refusal names each one). Add it to a client as a stdio server whose command is `gm` with the argument `mcp`, run from the project directory.

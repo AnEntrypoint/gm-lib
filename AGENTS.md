@@ -105,9 +105,13 @@ Usage: `inputTokens` excludes cached input, which is reported as `cacheReadToken
 
 `src/core/capabilities.js`: `CAPABILITIES_PROMPT` is appended to the system prompt of every full-scope session, listing each capability with its call shape: `run_code` and `call`, the schedule verbs, rows, the test area, quarantine, `verify_claim`, the verification gate and the outage rule. The superagent root keeps its orchestrate prompt instead. `test/capabilities.test.js` asks the live session for `verbs({ names: true })` and fails when a listed verb is missing, so the list cannot drift from the code.
 
+## Event bus
+
+`src/core/events.js`: one bus per session (`session.events`), persisted in `<sessionDir>/events.json` through the host's `fsOp`, with each firing appended to `events.json.log`. Subscriptions are `{ source, filter, every | at, action }`; actions are `prompt`, `run_code` and `notify`. Sources are the built-in registry (`timer`, `turn-end`, `tool-failure`, `rate-limit`, `model-change`, `subagent-done`) plus host definitions (`eventSources`), and `sourceInstructions` generates the instruction text from the registry. Rate limits: 10 firings a minute per subscription and 60 in all; identical events inside 1 s fire once. A tick never overlaps the one before it, and a one-shot `at` that is rate-limited retries on the next tick. Witnesses: `test/events.test.js`, `test/agent-events.test.js` (including a Node CLI run).
+
 ## Scheduler
 
-`src/core/schedule.js`: a session schedules follow-up prompts, persisted in `<sessionDir>/schedules.json` through the host's `fsOp`. `schedule_add({ every: '10m', prompt })` fires on an interval (`30s`, `10m`, `2h`; at least one second); `schedule_add({ event: { type, match }, prompt })` fires on each `session.schedule.emit({ type, value })` whose value contains `match`. `schedule_list()` and `schedule_remove({ id })` manage the jobs. A due job runs as a new turn, or steers the running one, wrapped in `<scheduled-follow-up job reason>`. A one-second timer, unref'd and cleared on close, runs due jobs; `session.schedule.tick(time)` runs them on demand. Witness: `test/schedule.test.js`.
+`src/core/schedule.js`: the schedule verbs are a layer over the bus, so a scheduled follow-up is an interval or event subscription with a prompt action. `schedule_add({ every: '10m', prompt })` fires on an interval (`30s`, `10m`, `2h`; at least one second); `schedule_add({ event: { type, match }, prompt })` fires on each `session.schedule.emit({ type, value })` whose value contains `match`. `schedule_list()` and `schedule_remove({ id })` manage the jobs. A due job runs as a new turn, or steers the running one, wrapped in `<scheduled-follow-up job reason>`. A one-second timer, unref'd and cleared on close, runs due jobs; `session.schedule.tick(time)` runs them on demand. Witness: `test/schedule.test.js`.
 
 ## Claim verification
 

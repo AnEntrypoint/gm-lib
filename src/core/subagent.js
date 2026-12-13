@@ -113,7 +113,7 @@ const finalText = (messages) => {
 
 const nameFor = (executionId) => `agent-${String(executionId ?? Math.random().toString(36).slice(2)).toLowerCase().replace(/[^a-z0-9]/g, '')}`;
 
-export const createAgentTool = ({ host, rootTools, engineOptions, deliver = () => {}, profiles: extra = {}, systemPrompt = GM_SYSTEM_PROMPT }) => {
+export const createAgentTool = ({ host, rootTools, engineOptions, deliver = () => {}, profiles: extra = {}, systemPrompt = GM_SYSTEM_PROMPT, onDone = () => {} }) => {
   const profiles = { ...PROFILES, ...extra };
   const agents = new Map();
 
@@ -161,12 +161,17 @@ export const createAgentTool = ({ host, rootTools, engineOptions, deliver = () =
       }
       if (fields.background) {
         converse(agent, fields.prompt).then(
-          (text) => deliver(`<subagent-report name="${name}">\n${text}\n</subagent-report>`),
+          (text) => {
+            onDone(name);
+            deliver(`<subagent-report name="${name}">\n${text}\n</subagent-report>`);
+          },
           (error) => deliver(`<subagent-report name="${name}" failed="true">\n${String(error?.message ?? error)}\n</subagent-report>`),
         );
         return JSON.stringify({ ok: true, result: `${name} started in the background; its report arrives when the work ends.`, agent: name });
       }
-      return report(name, await converse(agent, fields.prompt, context.signal));
+      const text = await converse(agent, fields.prompt, context.signal);
+      onDone(name);
+      return report(name, text);
     },
     agents: () => [...agents.keys()],
   };

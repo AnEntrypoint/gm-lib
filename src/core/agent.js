@@ -4,6 +4,7 @@ import { systemPromptFor } from './prompt.js';
 import { createGmHostTools } from './tools.js';
 import { createRun } from './run.js';
 import { createScheduler, scheduleTools } from './schedule.js';
+import { createEventBus, createSourceRegistry, eventTools, sourceInstructions } from './events.js';
 import { CAPABILITIES_PROMPT } from './capabilities.js';
 import { ORCHESTRATE_RULES } from './orchestrate.js';
 import { createRunCodeTool } from './run-code.js';
@@ -38,11 +39,12 @@ const superagentToolsOf = (host) => {
   return host.superagentTools();
 };
 
-export const createGmSession = async ({ host, settings = gmSettings(), resume = null, onEvent = () => {}, tools, extraTools, profiles, store = createSessionStore(host), interactive = true, permissionMode = 'yolo', surface = host?.surface ?? 'code', scope = host?.scope ?? 'full', sessionId = null } = {}) => {
+export const createGmSession = async ({ host, settings = gmSettings(), resume = null, onEvent = () => {}, tools, extraTools, profiles, store = createSessionStore(host), interactive = true, permissionMode = 'yolo', surface = host?.surface ?? 'code', scope = host?.scope ?? 'full', sessionId = null, eventSources = host?.eventSources ?? [] } = {}) => {
   if (surface !== 'code' && surface !== 'all') throw new TypeError('surface must be code or all');
   if (scope !== 'full' && scope !== 'superagent') throw new TypeError('scope must be full or superagent');
   resolveProvider(settings);
-  const systemPrompt = scope === 'full' ? `${systemPromptFor(host)}\n\n${CAPABILITIES_PROMPT}` : systemPromptFor(host);
+  const eventRegistry = createSourceRegistry(eventSources);
+  const systemPrompt = scope === 'full' ? `${systemPromptFor(host)}\n\n${CAPABILITIES_PROMPT}\n\n${sourceInstructions(eventRegistry)}` : systemPromptFor(host);
   const workspace = host?.workspace ?? '/workspace';
   const record = resume === null ? null : resume === 'latest' ? await store.latest().then((entry) => (entry ? store.load(entry.id) : null)) : await store.load(resume);
   if (resume !== null && resume !== 'latest' && record === null) throw new Error(`saved session ${resume} not found; refusing a fresh start`);
@@ -66,9 +68,27 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
     else session.prompt(text).catch(() => {});
   };
   const wake = (text) => (active ? Promise.resolve(active.steer(text)) : session.prompt(text));
-  const scheduler = createScheduler({ host, path: `${host.sessionDir ?? `${workspace}/.gm/sessions`}/schedules.json`, deliver: (prompt, meta) => wake(`<scheduled-follow-up job="${meta.job}" reason="${meta.reason}">\n${prompt}\n</scheduled-follow-up>`) });
-  if (!tools && scope === 'full') hostTools.push(...scheduleTools(scheduler));
-  if (!tools && scope === 'full') hostTools.push(createAgentTool({ host, rootTools: () => hostTools, engineOptions: (model) => engineBase(model), deliver, profiles, systemPrompt }));
+  const runCodeNow = async (body) => {
+    const tool = hostTools.find((candidate) => candidate.name === 'run_code');
+    if (!tool) throw new Error('run_code is not offered in this scope');
+    return tool.execute({ body }, {});
+  };
+  const eventBus = createEventBus({ host, path: `${host.sessionDir ?? `${workspace}/.gm/sessions`}/events.json`, actions: {
+    prompt: ({ sub, source }) => wake(`<scheduled-follow-up job="${sub.id}" reason="${source === 'timer' ? 'interval' : `event:${source}`}">\n${sub.action.prompt}\n</scheduled-follow-up>`),
+    run_code: ({ sub }) => runCodeNow(sub.action.body),
+    notify: ({ sub }) => {
+      onEvent({ type: 'notification', text: sub.action.message });
+      host?.notify?.(sub.action.message);
+    },
+  } });
+  const scheduler = createScheduler({ bus: eventBus });
+  const observedEvent = (event) => {
+    if (event.type === 'transport.retry' && /HTTP 429|limit/i.test(String(event.error ?? ''))) eventBus.emit('rate-limit', { provider: engine?.provider?.name ?? 'provider', error: String(event.error) }).catch(() => {});
+    if (event.type === 'transport.fallback') eventBus.emit('model-change', { from: event.from, to: event.to }).catch(() => {});
+    onEvent(event);
+  };
+  if (!tools && scope === 'full') hostTools.push(...scheduleTools(scheduler), ...eventTools(eventBus, eventRegistry));
+  if (!tools && scope === 'full') hostTools.push(createAgentTool({ host, rootTools: () => hostTools, engineOptions: (model) => engineBase(model), deliver, profiles, systemPrompt, onDone: (name) => eventBus.emit('subagent-done', { agent: name }).catch(() => {}) }));
   const schedulerTimer = setInterval(() => {
     scheduler.tick().catch(() => {});
   }, 1000);
@@ -102,6 +122,9 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
       contextMessages: () => instructions.contextMessages(),
       afterTools: async (calls, results) => {
         await quarantineFailures(results);
+        results.forEach((outcome) => {
+          if (outcome.isError) eventBus.emit('tool-failure', { tool: outcome.name, message: outcome.content }).catch(() => {});
+        });
         calls.forEach((call, index) => run?.observe(call.name, call.input ?? {}, results[index]?.content ?? '', results[index]?.isError === true));
         await run?.step(calls.map((call) => call.name));
         await run?.housekeep();
@@ -109,7 +132,7 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
       },
       beforeEnd: () => run?.beforeEnd(schemaOf()) ?? '',
       sessionId: id,
-      onEvent,
+      onEvent: observedEvent,
     });
     next.setMessages(messages);
     return next;
@@ -136,6 +159,7 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
     effort: () => current.effort,
     tools: () => hostTools,
     schedule: scheduler,
+    events: eventBus,
     offered: () => offeredTools().map((tool) => tool.name),
     title: () => title,
     planMode: () => plan,
@@ -157,6 +181,7 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
         }
         const result = await turn.result;
         usage.turns += 1;
+        eventBus.emit('turn-end', { turns: usage.turns }).catch(() => {});
         usage.inputTokens += result.usage?.inputTokens ?? 0;
         usage.outputTokens += result.usage?.outputTokens ?? 0;
         usage.lastInputTokens = contextTokensOf(result.usage) ?? usage.lastInputTokens;
