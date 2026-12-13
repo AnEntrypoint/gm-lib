@@ -135,7 +135,7 @@ test('subscriptions persist in the host folder and a new bus on the same folder 
 test('invalid subscriptions are refused with the reason', async (t) => {
   const { root, home } = sandbox(t);
   const bus = busAt(createNodeHost({ root, home }), { now: 0 }, recorder().actions);
-  await assert.rejects(bus.on({ source: 'timer', action: { type: 'notify', message: 'x' } }), /exactly one of every or at/);
+  await assert.rejects(bus.on({ source: 'timer', action: { type: 'notify', message: 'x' } }), /exactly one of every, at or daily/);
   await assert.rejects(bus.on({ source: 'turn-end', every: '1m', action: { type: 'notify', message: 'x' } }), /apply to the timer source/);
   await assert.rejects(bus.on({ source: 'turn-end', action: { type: 'shell', command: 'x' } }), /action.type must be one of/);
   await assert.rejects(bus.on({ source: 'turn-end', action: { type: 'prompt', prompt: ' ' } }), /non-empty prompt/);
@@ -145,7 +145,7 @@ test('invalid subscriptions are refused with the reason', async (t) => {
 
 test('the source registry lists the built-in sources, takes host sources, and generates the instructions from them', () => {
   const registry = createSourceRegistry([{ name: 'title', description: 'A tab title changed.', fields: { value: { type: 'string', description: 'the new title' } }, example: 'events_on({ source: "title", filter: { value: "Marrow" }, action: { type: "prompt", prompt: "read the tab" } })' }]);
-  assert.deepEqual(registry.names(), ['timer', 'turn-end', 'tool-failure', 'rate-limit', 'model-change', 'subagent-done', 'title']);
+  assert.deepEqual(registry.names(), ['timer', 'idle', 'turn-end', 'tool-failure', 'rate-limit', 'model-change', 'subagent-done', 'title']);
   const text = sourceInstructions(registry);
   for (const source of registry.list()) {
     assert.match(text, new RegExp(`- ${source.name}: `));
@@ -154,4 +154,39 @@ test('the source registry lists the built-in sources, takes host sources, and ge
   assert.match(text, /events_on\(\{ source, filter\?, every\?, at\?, action \}\)/);
   assert.throws(() => createSourceRegistry([{ name: 'Bad Name', description: 'x', fields: {}, example: 'x' }]), /lowercase letters/);
   assert.throws(() => createSourceRegistry([{ name: 'ok', description: '', fields: {}, example: 'x' }]), /needs a description/);
+});
+
+test('a daily timer fires at its local time each day', async (t) => {
+  const { root, home } = sandbox(t);
+  const clock = { now: new Date(2026, 11, 13, 9, 0, 0).getTime() };
+  const { calls, actions } = recorder();
+  const bus = busAt(createNodeHost({ root, home }), clock, actions);
+  const sub = await bus.on({ source: 'timer', daily: '10:00', action: { type: 'notify', message: 'ten o clock' } });
+  assert.equal(sub.nextAt, new Date(2026, 11, 13, 10, 0, 0).getTime());
+  assert.deepEqual(await bus.tick(new Date(2026, 11, 13, 9, 59, 59).getTime()), []);
+  assert.deepEqual(await bus.tick(new Date(2026, 11, 13, 10, 0, 0).getTime()), [sub.id]);
+  assert.deepEqual(await bus.tick(new Date(2026, 11, 13, 10, 30, 0).getTime()), []);
+  assert.deepEqual(await bus.tick(new Date(2026, 11, 14, 10, 0, 0).getTime()), [sub.id]);
+  assert.deepEqual(calls.notify, ['ten o clock', 'ten o clock']);
+  await assert.rejects(bus.on({ source: 'timer', daily: '25:00', action: { type: 'notify', message: 'x' } }), /HH:MM/);
+});
+
+test('an idle subscription fires once after its quiet time, and re-arms on the next activity', async (t) => {
+  const { root, home } = sandbox(t);
+  const clock = { now: 0 };
+  const { calls, actions } = recorder();
+  const bus = busAt(createNodeHost({ root, home }), clock, actions);
+  await bus.on({ source: 'idle', after: '1m', action: { type: 'notify', message: 'quiet' } });
+  clock.now = 59000;
+  assert.deepEqual(await bus.tick(), []);
+  clock.now = 60000;
+  assert.equal((await bus.tick()).length, 1);
+  clock.now = 120000;
+  assert.deepEqual(await bus.tick(), []);
+  bus.touch();
+  clock.now = 150000;
+  assert.deepEqual(await bus.tick(), []);
+  clock.now = 180000;
+  assert.equal((await bus.tick()).length, 1);
+  assert.deepEqual(calls.notify, ['quiet', 'quiet']);
 });

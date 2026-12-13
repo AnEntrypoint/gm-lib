@@ -83,6 +83,7 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
   } });
   const scheduler = createScheduler({ bus: eventBus });
   const observedEvent = (event) => {
+    eventBus.touch();
     if (event.type === 'transport.retry' && /HTTP 429|limit/i.test(String(event.error ?? ''))) eventBus.emit('rate-limit', { provider: engine?.provider?.name ?? 'provider', error: String(event.error) }).catch(() => {});
     if (event.type === 'transport.fallback') eventBus.emit('model-change', { from: event.from, to: event.to }).catch(() => {});
     onEvent(event);
@@ -168,6 +169,7 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
       publishGmStatus({ state: 'running', activity: 'thinking', model: modelLabel(engine.provider) });
       undo.begin();
       run = createRun({ host, task: text });
+      eventBus.touch();
       await run.begin(schemaOf());
       const turn = engine.prompt(text);
       active = turn;

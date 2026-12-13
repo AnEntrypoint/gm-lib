@@ -80,7 +80,7 @@ await events_on({ source: 'tool-failure', filter: { tool: 'Bash' }, action: { ty
 
 An action is `{ type: 'prompt', prompt }` (the prompt runs as a new turn, or steers the running one), `{ type: 'run_code', body }` or `{ type: 'notify', message }`. A filter matches event fields: a string is a substring, anything else must be equal.
 
-Built-in sources: `timer` (`every` or `at`), `turn-end`, `tool-failure`, `rate-limit`, `model-change` and `subagent-done`.
+Built-in sources: `timer` (`every`, `at` or `daily: 'HH:MM'` in local time), `idle` (`after`: once, after that long with no agent activity), `turn-end`, `tool-failure`, `rate-limit`, `model-change` and `subagent-done`.
 
 A host registers its own sources with a definition, and gives them to the session either as `createGmSession({ eventSources: [...] })` or as `host.eventSources`:
 

@@ -56,7 +56,7 @@ test('an unknown source is refused with the registered names, and a turn-end sub
   const session = await createGmSession({ host, settings: fakeSettings(), interactive: false, onEvent: (event) => event.type === 'notification' && notes.push(event.text) });
   t.after(() => session.close());
   await session.prompt('bad source');
-  assert.match(toolMessages(provider.requests[1].body)[0].content, /unknown source .*nowhere.*registered sources: timer, turn-end, tool-failure/);
+  assert.match(toolMessages(provider.requests[1].body)[0].content, /unknown source .*nowhere.*registered sources: timer, idle, turn-end, tool-failure/);
   assert.deepEqual(notes, []);
   await session.prompt('subscribe to turn ends');
   assert.deepEqual(notes, ['turn over']);

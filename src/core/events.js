@@ -19,6 +19,16 @@ export const everyMs = (value) => {
   return ms;
 };
 
+const nextDaily = (hhmm, from) => {
+  const [hours, minutes] = hhmm.split(':').map(Number);
+  const next = new Date(from);
+  next.setHours(hours, minutes, 0, 0);
+  if (next.getTime() <= from) next.setDate(next.getDate() + 1);
+  return next.getTime();
+};
+
+const DAILY = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
 const matches = (filter, event) => {
   if (!filter) return true;
   return Object.entries(filter).every(([field, expected]) => (typeof expected === 'string' ? String(event[field] ?? '').includes(expected) : event[field] === expected));
@@ -34,6 +44,7 @@ export const createEventBus = ({ host, path, actions = {}, limits = {}, now = ()
   let loaded = null;
   let serial = 0;
   let ticking = false;
+  let lastActivity = now();
   const newId = () => {
     let id;
     do {
@@ -91,24 +102,33 @@ export const createEventBus = ({ host, path, actions = {}, limits = {}, now = ()
   return {
     path,
     load,
-    async on({ id, source, filter = null, every, at, action }) {
+    async on({ id, source, filter = null, every, at, daily, after, action }) {
       await load();
       if (typeof source !== 'string' || source === '') throw new TypeError('source must be a registered source name');
       if (!action || !ACTION_TYPES.includes(action.type)) throw new TypeError(`action.type must be one of ${ACTION_TYPES.join(', ')}`);
       if (action.type === 'prompt' && (typeof action.prompt !== 'string' || action.prompt.trim() === '')) throw new TypeError('a prompt action needs a non-empty prompt');
       if (action.type === 'run_code' && (typeof action.body !== 'string' || action.body.trim() === '')) throw new TypeError('a run_code action needs a body');
       if (action.type === 'notify' && (typeof action.message !== 'string' || action.message === '')) throw new TypeError('a notify action needs a message');
-      if (source === 'timer' && (every === undefined) === (at === undefined)) throw new TypeError('a timer source needs exactly one of every or at');
-      if (source !== 'timer' && (every !== undefined || at !== undefined)) throw new TypeError(`every and at apply to the timer source, not ${source}`);
+      if (source === 'timer' && [every, at, daily].filter((value) => value !== undefined).length !== 1) throw new TypeError('a timer source needs exactly one of every, at or daily');
+      if (source === 'idle' && after === undefined) throw new TypeError('an idle source needs after, a duration such as 5m');
+      if (source !== 'timer' && source !== 'idle' && (every !== undefined || at !== undefined || daily !== undefined)) throw new TypeError(`every, at and daily apply to the timer source, not ${source}`);
+      if (daily !== undefined && !DAILY.test(String(daily))) throw new TypeError(`daily must be a local time HH:MM; got "${daily}"`);
       const everyInMs = every === undefined ? null : everyMs(every);
+      const idleMs = after === undefined ? null : everyMs(after);
       const atMs = at === undefined ? null : Date.parse(at);
       if (atMs !== null && Number.isNaN(atMs)) throw new TypeError(`at must be an ISO time; got "${at}"`);
+      const dailyAt = daily === undefined ? null : String(daily);
       const subId = id ?? newId();
       if (subs.has(subId)) throw new TypeError(`a subscription named ${subId} already exists`);
-      const sub = { id: subId, source, filter, every: everyInMs, at: atMs, nextAt: everyInMs !== null ? now() + everyInMs : atMs, action, createdAt: now(), fired: 0, lastFiredAt: null };
+      const firstAt = everyInMs !== null ? now() + everyInMs : dailyAt !== null ? nextDaily(dailyAt, now()) : atMs;
+      const sub = { id: subId, source, filter, every: everyInMs, daily: dailyAt, after: idleMs, at: atMs, nextAt: source === 'idle' ? null : firstAt, armed: source === 'idle', action, createdAt: now(), fired: 0, lastFiredAt: null };
       subs.set(subId, sub);
       await save();
       return sub;
+    },
+    touch() {
+      lastActivity = now();
+      for (const sub of subs.values()) if (sub.source === 'idle') sub.armed = true;
     },
     async off(id) {
       await load();
@@ -125,15 +145,20 @@ export const createEventBus = ({ host, path, actions = {}, limits = {}, now = ()
       ticking = true;
       try {
         await load();
-        const due = [...subs.values()].filter((sub) => sub.source === 'timer' && sub.nextAt !== null && sub.nextAt <= time);
+        const due = [...subs.values()].filter((sub) => (sub.source === 'timer' && sub.nextAt !== null && sub.nextAt <= time) || (sub.source === 'idle' && sub.armed && time - lastActivity >= sub.after));
         const fired = [];
         for (const sub of due) {
+          if (sub.source === 'idle') {
+            sub.armed = false;
+            if ((await fire(sub, { source: 'idle', idleMs: time - lastActivity }, 'idle')) === 'fired') fired.push(sub.id);
+            continue;
+          }
           const previous = sub.nextAt;
-          sub.nextAt = sub.every !== null ? time + sub.every : null;
+          sub.nextAt = sub.every !== null ? time + sub.every : sub.daily !== null ? nextDaily(sub.daily, time) : null;
           const outcome = await fire(sub, { source: 'timer', at: time }, 'timer');
           if (outcome === 'fired') fired.push(sub.id);
-          if (sub.every === null && outcome === 'fired') subs.delete(sub.id);
-          if (sub.every === null && outcome !== 'fired') sub.nextAt = previous;
+          if (sub.every === null && sub.daily === null && outcome === 'fired') subs.delete(sub.id);
+          if (sub.every === null && sub.daily === null && outcome !== 'fired') sub.nextAt = previous;
         }
         if (due.length > 0) await save();
         return fired;
@@ -155,7 +180,8 @@ export const createEventBus = ({ host, path, actions = {}, limits = {}, now = ()
 const field = (type, description) => ({ type, description });
 
 export const BUILT_IN_SOURCES = Object.freeze([
-  { name: 'timer', description: 'Time: repeats on an interval, or fires once at a time.', fields: { every: field('duration', 'repeat interval such as 30s, 10m or 2h'), at: field('iso-time', 'fire once at this ISO time') }, example: 'events_on({ source: "timer", every: "10m", action: { type: "prompt", prompt: "check the tab again" } })' },
+  { name: 'timer', description: 'Time: repeats on an interval, or fires once at a time.', fields: { every: field('duration', 'repeat interval such as 30s, 10m or 2h'), at: field('iso-time', 'fire once at this ISO time'), daily: field('HH:MM', 'every day at this local time') }, example: 'events_on({ source: "timer", every: "10m", action: { type: "prompt", prompt: "check the tab again" } })' },
+  { name: 'idle', description: 'The agent has had no activity for the given time.', fields: { after: field('duration', 'how long without activity, such as 5m') }, example: 'events_on({ source: "idle", after: "5m", action: { type: "notify", message: "agent has been idle for five minutes" } })' },
   { name: 'turn-end', description: 'The agent finished a turn.', fields: { turns: field('number', 'turns completed so far') }, example: 'events_on({ source: "turn-end", action: { type: "notify", message: "turn finished" } })' },
   { name: 'tool-failure', description: 'A tool call returned an error.', fields: { tool: field('string', 'tool name'), message: field('string', 'error text') }, example: 'events_on({ source: "tool-failure", filter: { tool: "Bash" }, action: { type: "prompt", prompt: "a shell command failed; look at it" } })' },
   { name: 'rate-limit', description: 'A model request was rate limited or refused for its key.', fields: { provider: field('string', 'provider name'), error: field('string', 'error text') }, example: 'events_on({ source: "rate-limit", action: { type: "notify", message: "rate limited" } })' },
@@ -195,7 +221,7 @@ export const sourceInstructions = (registry) => [
 ].join('\n');
 
 export const eventTools = (bus, registry) => [
-  defineTool('events_on', 'Subscribe to an event source (see the Event sources section for each source, its fields and an example). An action is { type: "prompt", prompt }, { type: "run_code", body } or { type: "notify", message }.', { source: { type: 'string' }, filter: { type: 'object' }, every: { type: 'string' }, at: { type: 'string' }, action: { type: 'object' }, id: { type: 'string' } }, ['source', 'action'], async ({ source, ...rest }) => {
+  defineTool('events_on', 'Subscribe to an event source (see the Event sources section for each source, its fields and an example). An action is { type: "prompt", prompt }, { type: "run_code", body } or { type: "notify", message }.', { source: { type: 'string' }, filter: { type: 'object' }, every: { type: 'string' }, at: { type: 'string' }, daily: { type: 'string' }, after: { type: 'string' }, action: { type: 'object' }, id: { type: 'string' } }, ['source', 'action'], async ({ source, ...rest }) => {
     if (!registry.has(source)) throw new Error(`unknown source "${source}"; registered sources: ${registry.names().join(', ')}`);
     return bus.on({ source, ...rest });
   }),
