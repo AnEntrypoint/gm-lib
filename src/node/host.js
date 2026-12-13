@@ -46,10 +46,12 @@ const killTree = (child, signal = 'SIGTERM') => {
 };
 
 export const createNodeBash = ({ root, shell = 'bash', env = process.env }) => {
+  const spawned = new Map();
   const running = new Set();
   const bash = (command) => new Promise((done) => {
     const child = spawn(shell, ['-c', command], { cwd: root, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     running.add(child);
+    spawned.set(child.pid, Date.now());
     let output = '';
     let settled = false;
     let exitCode = null;
@@ -77,12 +79,34 @@ export const createNodeBash = ({ root, shell = 'bash', env = process.env }) => {
   const cancelBash = () => {
     for (const child of running) killTree(child);
   };
-  return { bash, cancelBash };
+  const groupAlive = (pid) => {
+    try {
+      process.kill(-pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const stopOrphans = (since) => {
+    const stopped = [];
+    for (const [pid, startedAt] of spawned) {
+      if (startedAt < since) continue;
+      if (groupAlive(pid)) {
+        try {
+          process.kill(-pid, 'SIGTERM');
+        } catch {}
+        stopped.push(pid);
+      }
+      spawned.delete(pid);
+    }
+    return stopped;
+  };
+  return { bash, cancelBash, stopOrphans };
 };
 
 export const createNodeHost = ({ root = process.cwd(), home = homedir(), shell = 'bash', ask, sessionDir, env = process.env, version = 'gm (gm-lib, node)', environmentPrompt, fetch, ...overrides } = {}) => {
   const workspace = resolve(root);
-  const { bash, cancelBash } = createNodeBash({ root: workspace, shell, env });
+  const { bash, cancelBash, stopOrphans } = createNodeBash({ root: workspace, shell, env });
   const runtime = nodeRuntime(workspace, shell);
   return {
     workspace,
@@ -94,6 +118,7 @@ export const createNodeHost = ({ root = process.cwd(), home = homedir(), shell =
     fsOp: createFsOps(nodeFs, { root: workspace }),
     bash,
     cancelBash,
+    stopOrphans,
     runCode: createNodeRunCode(workspace),
     ask,
     localState: () => ({ run: { cwd: workspace } }),

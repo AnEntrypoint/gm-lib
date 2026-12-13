@@ -67,3 +67,26 @@ test('finish moves a kept passing test into test/, and removes a kept failing te
   assert.deepEqual(settle.removed.sort(), ['bad.test.mjs', 'note.txt']);
   assert.equal(settle.moved.length, 1);
 });
+
+test('finish stops a process a run spawned that is still alive, by its pid', async (t) => {
+  const { root, home } = sandbox(t);
+  const host = createNodeHost({ root, home });
+  const run = createRun({ host, id: 'run-orphan' });
+  await run.begin();
+  const pid = Number((await host.bash('sleep 30 & echo $!')).output.trim());
+  assert.ok(pid > 0);
+  assert.equal(process.kill(pid, 0), true);
+  await run.finish('stopped');
+  const runDir = join(host.sessionDir, 'runs');
+  const events = readdirSync(runDir).flatMap((file) => readFileSync(join(runDir, file), 'utf8').trim().split('\n').map((line) => JSON.parse(line)));
+  assert.equal(events.filter((event) => event.kind === 'orphan-stopped').length, 1);
+  for (let attempt = 0; attempt < 50; attempt++) {
+    try {
+      process.kill(pid, 0);
+      await new Promise((done) => setTimeout(done, 100));
+    } catch {
+      return;
+    }
+  }
+  assert.fail('the orphan is still alive');
+});

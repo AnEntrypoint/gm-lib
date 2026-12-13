@@ -70,6 +70,7 @@ A turn is a run (`src/core/run.js`). It opens with `begin` (which locks a hash o
 - Steps: each tool step appends a `step` event with its tool names, so a run's step count is in its log.
 - Housekeeping: after each step the empty test area of the run is removed and logged.
 - Test area: `tdd_begin`, `tdd_add({ name, body, keep })`, `tdd_run`, `tdd_clean` work in `work/ephemeral/<run>/`, which `tdd_begin` adds to `.gitignore`. Finish refuses an unmarked asset and names it. Then it settles the area (decided: a test that is kept and passed in the last run moves into `test/`, with the run id prefixed on a name clash; every other kept asset is removed; the settle is logged), and the empty area is removed.
+- Orphans (decided: a process this run spawned that is still alive when the run ends is stopped by its pid): `finish` sends SIGTERM to each Bash call's process group since the run began that still has a member, and logs `orphan-stopped`. Only the host's own Bash calls are tracked; a process the run did not spawn is never touched.
 - Background runs are not part of the ledger: Bash refuses `run_in_background`, so no background run can be open.
 - Subagents have no run: their verbs that need one answer `no run is open`.
 - Audit discipline: `host.auditor = true` adds `AUDITOR_PROMPT` to the system prompt. The Node host sets it (decided: the Node agent runs under the auditor prompt); the core and the browser host do not, because thebird's prompt must stay byte-identical.

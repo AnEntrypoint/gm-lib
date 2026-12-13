@@ -23,6 +23,7 @@ export const createRun = ({ host, id = newRunId(), task = '' }) => {
   let seq = 0;
   let refusals = 0;
   let locked = null;
+  let startedAt = 0;
   let steps = 0;
   const record = (event) => host.fsOp({ op: 'write', path: logPath, append: true, content: `${JSON.stringify({ seq: ++seq, run: id, ...event })}\n` });
   const blockersOf = async (schema) => {
@@ -38,6 +39,7 @@ export const createRun = ({ host, id = newRunId(), task = '' }) => {
     ephemeral,
     async begin(schema = '') {
       locked = schemaHash(schema);
+      startedAt = Date.now();
       await record({ kind: 'begin', task, schema: locked });
       return run;
     },
@@ -101,6 +103,7 @@ export const createRun = ({ host, id = newRunId(), task = '' }) => {
       return true;
     },
     async finish(witness) {
+      for (const pid of host.stopOrphans ? host.stopOrphans(startedAt) : []) await record({ kind: 'orphan-stopped', pid });
       const blockers = await blockersOf(undefined);
       if (blockers.length === 0 && (await ephemeral.assets()).length > 0) {
         const settled = await ephemeral.settle();
