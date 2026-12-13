@@ -1,0 +1,32 @@
+# gm-lib
+
+The gm agent extracted from thebird-almostnode (`web/gm-*.js`) so it runs on a Node terminal and stays the library thebird consumes.
+
+## Layout
+
+- `src/core/`: provider, engine (tool loop), agent session, session store, permissions, undo, instructions, file, shell, `run_code` and subagent tools, prompts. Portable: imports only relative modules.
+- `src/tui/`: the terminal TUI (editor, footer, transcript, markdown). Portable.
+- `src/browser/`: the thebird page adapter (`createBrowserHost`, page ask dialog, `handleGmRequest`, thebird prompts). Portable.
+- `src/node/`: the Node adapter (real fs, `bash -c` per call, `run_code` in-process, raw-mode TTY) and the CLI behind `bin/gm.js`.
+- `npm run check` fails on a comment, a syntax error, or a non-relative import under `src/core`, `src/tui`, `src/browser` or `src/index.js`. `test/browser-boundary.test.js` imports `src/index.js` and `src/browser/index.js` with every Node built-in blocked by a resolve hook.
+
+## Host contract
+
+- The workspace root is `host.workspace` (default `/workspace`, the thebird page). Relative tool paths, `shownPath`, the session store, AGENTS.md lookup, `/memory` and exports all use it. The Node host sets it to the real directory, so the model's paths and the shell agree.
+- `host.environmentPrompt` is appended to `GM_SYSTEM_PROMPT`; `host.systemPrompt` replaces the base. The thebird text lives in `src/browser/prompt.js`.
+- `host.runtime` fills `<gm-turn-context>` (operating system, shell, git). Without it the browser values are used (`emscripten`, `just-bash`, no git).
+- Extra tools come in through `extraTools`. A tool with `gatedIn: ['ask']` asks before running in that permission mode; a tool with `readOnly: true` is offered to the explore and plan subagents. thebird's `thebird_register`/`thebird_unregister` need `gatedIn: ['ask']`, and `thebird_pane`/`thebird_ports` need `readOnly: true`, to keep their old behaviour.
+- `gmSettings(value)` has no global default; the browser adapter's `pageSettings()` reads `window.THEBIRD_GM`, and `runPageTui` passes it to the TUI.
+
+## Node specifics
+
+- Each Bash call is a fresh `bash -c` in its own process group; a timeout or Ctrl-C kills the group. A call resolves 200 ms after the shell exits even if a background child still holds stdout.
+- Settings: `GM_API_KEY`, `OPENROUTER_API_KEY` or `OPENROUTER_KEY`, then `GM_MODEL` (default `auto`), `GM_BASE_URL` (default OpenRouter). `--env-file` is read explicitly; a `.env` in the working directory is not read on its own.
+- `auto` lists `/models` and `/key`: a key with no credit gets free models only. `scripts/witness-live.mjs` uses it.
+- The tests drive everything through `test/support/fake-provider.js`, a scripted SSE provider usable as `host.fetch` or as a local HTTP server.
+- File reads are de-duplicated per session: a second `read_file` of an unchanged file returns a short "unchanged" note, so tests that read twice must read different files.
+
+## Rules
+
+- No comments in code; explanations go here.
+- Commits are authored by lanmower; `.git/hooks/post-commit` pushes `HEAD:main`.

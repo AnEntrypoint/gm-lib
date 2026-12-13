@@ -2,6 +2,8 @@ import { createGmSession } from './agent.js';
 import { gmSettings } from './provider.js';
 
 const summary = (event) => {
+  if (event.type === 'model.selected') return `[model ${event.model}: ${event.reason}]`;
+  if (event.type === 'transport.fallback') return `[model ${event.from} failed, trying ${event.to}]`;
   if (event.type !== 'tool_start') return null;
   const args = event.input ?? {};
   const detail = args.command ?? args.path ?? args.pattern ?? args.question ?? args.id ?? args.dir ?? '';
