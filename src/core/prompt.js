@@ -84,7 +84,17 @@ export const GM_SYSTEM_PROMPT = [
   '- Before finishing, check each part of the request\'s wording against what was done. End a long task with what is done, open, held, still running, and the next actions.',
 ].join('\n');
 
-export const systemPromptFor = (host = {}) => [host.systemPrompt ?? GM_SYSTEM_PROMPT, host.environmentPrompt].filter((part) => typeof part === 'string' && part !== '').join('\n\n');
+export const AUDITOR_PROMPT = [
+  '# Audit discipline',
+  '',
+  '- Before work starts, parse every input field against the task. Never infer or guess a missing field: quarantine a malformed field as UNPROVEN with gm.quarantine and continue with the valid ones.',
+  '- Base each conclusion only on provided facts, and label every unverified gap UNPROVEN.',
+  '- For a batch, run each item in its own try block and quarantine a failed item, so every valid item completes with no truncation or placeholder.',
+  '- After each step, remove the artifacts it orphaned and deduplicate state. A changed tool surface stops the run until it is re-validated.',
+  '- Emit a complete answer in the format the task names. The run log records every input read, every state change and every quarantined item.',
+].join('\n');
+
+export const systemPromptFor = (host = {}) => [host.systemPrompt ?? GM_SYSTEM_PROMPT, host.auditor === true ? AUDITOR_PROMPT : '', host.environmentPrompt].filter((part) => typeof part === 'string' && part !== '').join('\n\n');
 
 export const gmPromptFor = (userPrompt) => String(userPrompt ?? '').trim();
 

@@ -1,0 +1,114 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { AUDITOR_PROMPT, createGmSession, createRun, schemaHash, systemPromptFor } from '../src/index.js';
+import { createNodeHost } from '../src/node/index.js';
+import { fakeSettings, scriptedProvider, toolMessages } from './support/fake-provider.js';
+
+const sandbox = (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gm-lib-run-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, 'home'));
+  mkdirSync(join(dir, 'ws'));
+  return { root: join(dir, 'ws'), home: join(dir, 'home') };
+};
+
+const sessionFor = async (t, steps) => {
+  const { root, home } = sandbox(t);
+  const provider = scriptedProvider(steps);
+  const host = createNodeHost({ root, home, fetch: provider.fetch });
+  const session = await createGmSession({ host, settings: fakeSettings(), interactive: false, surface: 'code' });
+  t.after(() => session.close());
+  return { session, provider, root, host };
+};
+
+const logOf = (host) => {
+  const dir = join(host.sessionDir, 'runs');
+  return readdirSync(dir).flatMap((file) => readFileSync(join(dir, file), 'utf8').trim().split('\n').map((line) => JSON.parse(line)));
+};
+
+test('an open row refuses the finish until the model closes it, and the run log keeps every event in order', async (t) => {
+  const steps = [
+    { tools: [{ name: 'run_code', args: { body: "return await gm.row_add({ text: 'write the note' });" } }] },
+    { text: 'all done' },
+    { tools: [{ name: 'run_code', args: { body: "return await gm.row_done({ id: 'row-1' });" } }] },
+    { text: 'finished' },
+  ];
+  const { session, provider, host } = await sessionFor(t, steps);
+  assert.equal(await session.prompt('write the note'), 'finished');
+  assert.equal(provider.requests.length, 4);
+  const notice = provider.requests[2].body.messages.filter((message) => message.role === 'user').at(-1).content;
+  assert.match(notice, /Finish is refused: open row row-1 \(write the note\)/);
+  const events = logOf(host);
+  assert.deepEqual(events.map((event) => event.kind), ['begin', 'row-add', 'finish-refused', 'row-done', 'finish']);
+  assert.deepEqual(events.map((event) => event.seq), [1, 2, 3, 4, 5]);
+  assert.equal(events.at(-1).witness, 'finished');
+});
+
+test('a run locks its tool surface and refuses a finish after the surface changes', async (t) => {
+  const { root, home } = sandbox(t);
+  const host = createNodeHost({ root, home });
+  const run = createRun({ host, id: 'run-drift' });
+  await run.begin('surface-a');
+  assert.equal(await run.beforeEnd('surface-a'), '');
+  assert.match(await run.beforeEnd('surface-b'), /schema drift/);
+  assert.notEqual(schemaHash('surface-a'), schemaHash('surface-b'));
+});
+
+test('the run area refuses a finish with an unmarked asset, tdd_clean removes it, and a kept test survives', async (t) => {
+  const acceptance = "import test from 'node:test';\nimport assert from 'node:assert/strict';\ntest('adds', () => assert.equal(1 + 1, 2));\n";
+  const steps = [
+    { tools: [{ name: 'run_code', args: { body: `await gm.tdd_begin({});\nawait gm.tdd_add({ name: 'acceptance.test.mjs', body: ${JSON.stringify(acceptance)}, keep: true });\nawait gm.tdd_add({ name: 'scratch.txt', body: 'temporary' });\nreturn await gm.tdd_run({});` } }] },
+    { text: 'answer' },
+    { tools: [{ name: 'run_code', args: { body: 'return await gm.tdd_clean({});' } }] },
+    { text: 'finished' },
+  ];
+  const { session, provider, root, host } = await sessionFor(t, steps);
+  assert.equal(await session.prompt('acceptance first'), 'finished');
+  const run = JSON.parse(toolMessages(provider.requests[1].body)[0].content);
+  assert.equal(run.pass, 1);
+  assert.equal(run.fail, 0);
+  const notice = provider.requests[2].body.messages.filter((message) => message.role === 'user').at(-1).content;
+  assert.match(notice, /unmarked asset scratch\.txt/);
+  assert.equal(toolMessages(provider.requests[3].body)[1].content, '["scratch.txt"]');
+  const [runId] = logOf(host).map((event) => event.run);
+  const area = join(root, 'work', 'ephemeral', runId);
+  assert.deepEqual(readdirSync(area).sort(), ['.manifest.json', 'acceptance.test.mjs']);
+  assert.match(readFileSync(join(root, '.gitignore'), 'utf8'), /^work\/ephemeral\/$/m);
+});
+
+test('a batch completes its valid items and quarantines the failing one by name', async (t) => {
+  const body = "const out = [];\nfor (const path of ['a.txt', 'missing.txt', 'b.txt']) {\n  try { out.push(String(await gm.read_file({ path })).length > 0); } catch (error) { await gm.quarantine({ field: path, reason: String(error.message) }); }\n}\nreturn out;";
+  const { session, provider, root, host } = await sessionFor(t, [{ tools: [{ name: 'run_code', args: { body } }] }, { text: 'done' }]);
+  writeFileSync(join(root, 'a.txt'), 'A');
+  writeFileSync(join(root, 'b.txt'), 'B');
+  await session.prompt('check three files');
+  assert.deepEqual(JSON.parse(toolMessages(provider.requests[1].body)[0].content), [true, true]);
+  assert.deepEqual(logOf(host).filter((event) => event.kind === 'quarantine').map((event) => event.field), ['missing.txt']);
+});
+
+test('a tool argument the tool does not take is quarantined by its name', async (t) => {
+  const { session, provider, root, host } = await sessionFor(t, [{ tools: [{ name: 'run_code', args: { body: "return await gm.read_file({ path: 'a.txt', bogus: 1 });" } }] }, { text: 'noted' }]);
+  writeFileSync(join(root, 'a.txt'), 'A');
+  await session.prompt('read with a bad argument');
+  assert.match(toolMessages(provider.requests[1].body)[0].content, /does not take argument/);
+  assert.deepEqual(logOf(host).filter((event) => event.kind === 'quarantine').map((event) => event.field), ['bogus']);
+});
+
+test('housekeeping removes an empty test area and logs it; the audit prompt is added only when the host asks', async (t) => {
+  const { root, home } = sandbox(t);
+  const host = createNodeHost({ root, home });
+  const run = createRun({ host, id: 'run-house' });
+  await run.begin();
+  await run.beginAssets();
+  await run.addAsset({ name: 'tmp.txt', body: 'x' });
+  assert.deepEqual(await run.cleanAssets(), ['tmp.txt']);
+  assert.equal(await run.housekeep(), true);
+  assert.equal(existsSync(join(root, 'work', 'ephemeral', 'run-house')), false);
+  assert.deepEqual(logOf(host).map((event) => event.kind), ['begin', 'asset-begin', 'asset-add', 'asset-clean', 'housekeep']);
+  assert.doesNotMatch(systemPromptFor({}), /Audit discipline/);
+  assert.match(systemPromptFor({ auditor: true }), /# Audit discipline/);
+  assert.ok(AUDITOR_PROMPT.includes('gm.quarantine'));
+});

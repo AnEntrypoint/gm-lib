@@ -59,6 +59,20 @@ Every git call in the library, checked against the code. The library has no git 
 
 Red check (a git call that fails the run outside a repository): none. Witnesses: the session and `gm check` tests in `test/core-loop.test.js` and `test/cli.test.js` run in a temporary directory that is not a repository.
 
+## Run ledger
+
+A turn is a run (`src/core/run.js`). It opens with `begin` (which locks a hash of the offered tool surface), records every event in an append-only JSONL log under `<sessionDir>/runs/<run>.jsonl`, and ends with `finish(witness)`, where the witness is the last assistant text.
+
+- Rows: `gm.row_add`, `gm.row_done`, `gm.rows`. The engine ends a turn only when no row is open; otherwise the refusal names each open row and the model answers again. After 3 refusals the turn ends and the log records `finish-forced`.
+- Drift: a changed tool surface is a blocker at finish (`schema drift`).
+- Quarantine: a failed tool call whose message names an argument or field is logged with that name; `gm.quarantine({ field, reason })` records an item from a batch, so the body continues with the valid items.
+- Housekeeping: after each step the empty test area of the run is removed and logged.
+- Test area: `gm.tdd_begin`, `gm.tdd_add({ name, body, keep })`, `gm.tdd_run`, `gm.tdd_clean` work in `work/ephemeral/<run>/`, which `tdd_begin` adds to `.gitignore`. Finish refuses an unmarked asset and names it; a kept asset stays.
+- Background runs are not part of the ledger: Bash refuses `run_in_background`, so no background run can be open.
+- Subagents have no run: their verbs that need one answer `no run is open`.
+- Audit discipline: `host.auditor = true` adds `AUDITOR_PROMPT` to the system prompt. It is off by default because the default agent is a general coding agent.
+- Process lesson: `node --test` sets `NODE_TEST_CONTEXT` for its children, and a nested `node --test` then prints no TAP. The test area runs with `env -u NODE_TEST_CONTEXT`.
+
 ## Rules
 
 - No comments in code; explanations go here.

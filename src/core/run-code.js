@@ -16,6 +16,14 @@ const HOST_VERBS = [
   { name: 'fs_remove', description: 'Remove a file or directory.', properties: { path: { type: 'string' }, recursive: { type: 'boolean' }, force: { type: 'boolean' } }, required: ['path'] },
   { name: 'fs_rename', description: 'Rename a path.', properties: { from: { type: 'string' }, to: { type: 'string' } }, required: ['from', 'to'] },
   { name: 'fs_copy', description: 'Copy a file, or a tree when recursive.', properties: { from: { type: 'string' }, to: { type: 'string' }, recursive: { type: 'boolean' } }, required: ['from', 'to'] },
+  { name: 'row_add', description: 'Open a row of this run. A run cannot finish while a row is open.', properties: { text: { type: 'string' } }, required: ['text'] },
+  { name: 'row_done', description: 'Close a row of this run by its id.', properties: { id: { type: 'string' } }, required: ['id'] },
+  { name: 'rows', description: 'List the rows of this run with their state.', properties: {}, required: [] },
+  { name: 'quarantine', description: 'Record in the run log a field or item that could not be proven, so the other items of a batch can complete.', properties: { field: { type: 'string' }, reason: { type: 'string' } }, required: ['reason'] },
+  { name: 'tdd_begin', description: 'Create the test area of this run under work/ephemeral/<run>/, which is gitignored.', properties: {}, required: [] },
+  { name: 'tdd_add', description: 'Write a file into the test area of this run. keep true marks it to survive tdd_clean.', properties: { name: { type: 'string' }, body: { type: 'string' }, keep: { type: 'boolean' } }, required: ['name', 'body'] },
+  { name: 'tdd_run', description: 'Run the test files of the test area with node --test and report each as pass or fail.', properties: {}, required: [] },
+  { name: 'tdd_clean', description: 'Delete every asset of the test area that is not marked keep.', properties: {}, required: [] },
 ];
 
 const reply = (fields) => fields;
@@ -30,7 +38,23 @@ const invalidField = (name, expected) => ({ ok: false, code: 'EINVAL', error: `f
 
 const stringField = (args, name) => (typeof args?.[name] === 'string' ? args[name] : null);
 
-const hostVerbImpl = (host) => {
+const textField = (args, name) => {
+  if (typeof args?.[name] !== 'string') throw new Error(`field "${name}" must be a string`);
+  return args[name];
+};
+
+const runVerb = (runOf) => (fn) => async (args) => {
+  const current = runOf();
+  if (!current) return { ok: false, code: 'ENORUN', error: 'no run is open' };
+  try {
+    return await fn(current, args ?? {});
+  } catch (error) {
+    return hostError(error);
+  }
+};
+
+const hostVerbImpl = (host, runOf = () => null) => {
+  const inRun = runVerb(runOf);
   const op = (payload) => {
     if (typeof host.fsOp !== 'function') throw new Error('file access is not available on this host');
     return host.fsOp(payload);
@@ -66,6 +90,14 @@ const hostVerbImpl = (host) => {
     fs_remove: withFields(['path'], async ({ path, ...rest }) => reply(void (await op({ op: 'remove', path, ...flags(rest, ['recursive', 'force']) })))),
     fs_rename: withFields(['from', 'to'], async ({ from, to }) => reply(void (await op({ op: 'rename', from, to })))),
     fs_copy: withFields(['from', 'to'], async ({ from, to, ...rest }) => reply(void (await op({ op: 'copy', from, to, ...flags(rest, ['recursive']) })))),
+    row_add: inRun((run, args) => run.rowAdd(textField(args, 'text'))),
+    row_done: inRun((run, args) => run.rowDone(textField(args, 'id'))),
+    rows: inRun((run) => run.rows()),
+    quarantine: inRun((run, args) => run.quarantine(args.field ?? null, textField(args, 'reason'))),
+    tdd_begin: inRun((run) => run.beginAssets()),
+    tdd_add: inRun((run, args) => run.addAsset({ name: textField(args, 'name'), body: textField(args, 'body'), keep: args.keep === true })),
+    tdd_run: inRun((run) => run.runAssets()),
+    tdd_clean: inRun((run) => run.cleanAssets()),
   };
 };
 
@@ -109,8 +141,8 @@ const inlineRunner = async ({ body, format }, dispatch) => {
   }
 };
 
-export const createRunCodeTool = (host, siblings, { hostVerbs = HOST_VERBS.map((verb) => verb.name) } = {}) => {
-  const impl = hostVerbImpl(host);
+export const createRunCodeTool = (host, siblings, { hostVerbs = HOST_VERBS.map((verb) => verb.name), run = () => null } = {}) => {
+  const impl = hostVerbImpl(host, run);
   let consecutiveSingle = 0;
   const visibleHost = () => HOST_VERBS.filter((verb) => hostVerbs.includes(verb.name));
   const toolList = () => siblings().filter((tool) => tool.name !== 'run_code');

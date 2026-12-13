@@ -163,7 +163,11 @@ export const createGmEngine = (options = {}) => {
         messages.push({ role: 'assistant', text: reply.text, toolCalls: reply.toolCalls });
         if (reply.toolCalls.length === 0) {
           stopReason = reply.stopReason;
-          if (turn.steers.length === 0) break;
+          if (turn.steers.length === 0) {
+            const notice = typeof options.beforeEnd === 'function' ? await options.beforeEnd() : '';
+            if (!notice) break;
+            messages.push({ role: 'user', content: notice });
+          }
           continue;
         }
         const results = await executeCalls(reply.toolCalls, { turn, signal: abort.signal, context: turn.context, step: modelSteps });

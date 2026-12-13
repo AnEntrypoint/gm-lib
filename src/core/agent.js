@@ -2,6 +2,7 @@ import { createGmEngine } from './engine.js';
 import { gmSettings, modelLabel, resolveProvider } from './provider.js';
 import { systemPromptFor } from './prompt.js';
 import { createGmHostTools } from './tools.js';
+import { createRun } from './run.js';
 import { createRunCodeTool } from './run-code.js';
 import { PROFILES, createAgentTool, visibleTools } from './subagent.js';
 import { createInstructionContext } from './instructions.js';
@@ -37,7 +38,9 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
   const undo = createUndo((payload) => host.fsOp(payload));
   const toolHost = interactive ? host : { ...host, ask: undefined };
   const hostExtras = typeof host?.extraTools === 'function' ? host.extraTools(toolHost) : host?.extraTools ?? [];
-  const hostTools = tools ?? createGmHostTools(toolHost, [...hostExtras, ...(extraTools ?? [])]);
+  let run = null;
+  const runOf = () => run;
+  const hostTools = tools ?? createGmHostTools(toolHost, [...hostExtras, ...(extraTools ?? [])], { run: runOf });
   let current = { ...settings };
   const engineBase = (model) => ({ ...providerOptions(current, model), ...(host?.fetch ? { fetch: host.fetch } : {}) });
   let active = null;
@@ -60,13 +63,27 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
     if (!plan) return [rootRunCode];
     return [createRunCodeTool(host, () => visibleTools(PROFILES.plan, hostTools), { hostVerbs: PROFILES.plan.hostVerbs })];
   };
+  const schemaOf = () => JSON.stringify(offeredTools().map((tool) => [tool.name, tool.inputSchema]));
+  const quarantineFailures = async (results) => {
+    if (!run) return;
+    for (const outcome of results) {
+      if (!outcome.isError) continue;
+      const field = /(?:argument|field) \\?"([A-Za-z_][\w-]*)\\?"/.exec(outcome.content)?.[1];
+      if (field) await run.quarantine(field, outcome.content);
+    }
+  };
   const build = (messages) => {
     const next = createGmEngine({
       ...engineBase(undefined),
       instructions: plan ? `${systemPrompt}\n\n${PLAN_NOTE}` : systemPrompt,
       tools: offeredTools(),
       contextMessages: () => instructions.contextMessages(),
-      afterTools: (calls) => instructions.scopedRules(calls),
+      afterTools: async (calls, results) => {
+        await quarantineFailures(results);
+        await run?.housekeep();
+        return instructions.scopedRules(calls);
+      },
+      beforeEnd: () => run?.beforeEnd(schemaOf()) ?? '',
       sessionId: id,
       onEvent,
     });
@@ -101,6 +118,8 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
     async *stream(text) {
       publishGmStatus({ state: 'running', activity: 'thinking', model: modelLabel(engine.provider) });
       undo.begin();
+      run = createRun({ host, task: text });
+      await run.begin(schemaOf());
       const turn = engine.prompt(text);
       active = turn;
       let failure = null;
@@ -124,6 +143,8 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
         failure = error;
       } finally {
         active = null;
+        if (run) await run.finish(lastAssistantText(engine.messages)).catch(() => {});
+        run = null;
         publishGmStatus({ state: 'idle', activity: null, turns: userIndexes(engine.messages).length });
         await save().catch(() => {});
       }

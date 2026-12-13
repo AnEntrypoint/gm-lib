@@ -11,9 +11,11 @@ export { createFileTools, absolutePath, shownPath, pathsFor, WORKSPACE } from '.
 export { createFsOps } from './core/fs-ops.js';
 export { createBashTool, createAskTool, BASH_DESCRIPTION } from './core/shell-tools.js';
 export { createRunCodeTool } from './core/run-code.js';
+export { createRun, newRunId, schemaHash, MAX_FINISH_REFUSALS } from './core/run.js';
+export { createEphemeral } from './core/ephemeral.js';
 export { consoleSink, plainValue, wrapBody, gmModuleId, gmRunId } from './core/code-source.js';
 export { createAgentTool, visibleTools, PROFILES } from './core/subagent.js';
-export { GM_SYSTEM_PROMPT, systemPromptFor, gmPromptFor, assertNoHostRefusal } from './core/prompt.js';
+export { GM_SYSTEM_PROMPT, AUDITOR_PROMPT, systemPromptFor, gmPromptFor, assertNoHostRefusal } from './core/prompt.js';
 export { publishGmStatus, gmStatus, onGmStatus, gmStatusText } from './core/status.js';
 export { runEvents, createRunEvents, degenerate, rankModels } from './core/run-events.js';
 export { defineTool, object, messageOf } from './core/common.js';
