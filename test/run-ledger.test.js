@@ -42,8 +42,9 @@ test('an open row refuses the finish until the model closes it, and the run log 
   const notice = provider.requests[2].body.messages.filter((message) => message.role === 'user').at(-1).content;
   assert.match(notice, /Finish is refused: open row row-1 \(write the note\)/);
   const events = logOf(host);
-  assert.deepEqual(events.map((event) => event.kind), ['begin', 'row-add', 'finish-refused', 'row-done', 'finish']);
-  assert.deepEqual(events.map((event) => event.seq), [1, 2, 3, 4, 5]);
+  assert.deepEqual(events.map((event) => event.kind), ['begin', 'row-add', 'step', 'finish-refused', 'row-done', 'step', 'finish']);
+  assert.deepEqual(events.map((event) => event.seq), [1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(events.filter((event) => event.kind === 'step').map((event) => event.step), [1, 2]);
   assert.equal(events.at(-1).witness, 'finished');
 });
 

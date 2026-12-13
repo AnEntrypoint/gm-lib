@@ -23,6 +23,7 @@ export const createRun = ({ host, id = newRunId(), task = '' }) => {
   let seq = 0;
   let refusals = 0;
   let locked = null;
+  let steps = 0;
   const record = (event) => host.fsOp({ op: 'write', path: logPath, append: true, content: `${JSON.stringify({ seq: ++seq, run: id, ...event })}\n` });
   const blockersOf = async (schema) => {
     const found = rows.filter((row) => !row.done).map((row) => `open row ${row.id} (${row.text})`);
@@ -88,6 +89,11 @@ export const createRun = ({ host, id = newRunId(), task = '' }) => {
       refusals += 1;
       await record({ kind: 'finish-refused', refusal: refusals, blockers });
       return `Finish is refused: ${blockers.join('; ')}. Close each open row with gm.row_done, and for each unmarked asset call gm.tdd_clean or add it again with keep set; then answer again.`;
+    },
+    async step(names) {
+      steps += 1;
+      await record({ kind: 'step', step: steps, tools: names });
+      return steps;
     },
     async housekeep() {
       if (!(await ephemeral.dispose())) return false;

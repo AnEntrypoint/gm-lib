@@ -122,6 +122,27 @@ test('house removes a stale busy lock and a day-old gate result, and reports eac
   assert.equal(existsSync(join(busy, 'gamma.json')), false);
 });
 
+test('a dispatch cycle runs through the native superagent alone: the root reads the cycle, instructs a peer, and reports its answer', async (t) => {
+  const fx = fixture(t);
+  const server = await startProviderServer([
+    { tools: [{ name: 'cycle', args: {} }] },
+    { tools: [{ name: 'instruct', args: { name: 'alpha', prompt: 'do the next item' } }] },
+    { text: 'peer finished the item' },
+    { text: 'dispatch done: alpha answered' },
+  ]);
+  t.after(() => server.close());
+  const env = { ...fx.env, GM_BASE_URL: server.url };
+  assert.equal((await sa(['start', 'alpha', fx.project], env, fx.ws)).code, 0);
+  const superagent = createSuperagent({ root: fx.ws, home: fx.home, env });
+  const host = createNodeHost({ root: fx.ws, home: fx.home, superagentTools: () => createSuperagentTools(superagent) });
+  const session = await createGmSession({ host, settings: fakeSettings({ baseUrl: server.url, apiKey: 'k' }), interactive: false, scope: 'superagent' });
+  t.after(() => session.close());
+  assert.equal(await session.prompt('dispatch the peers'), 'dispatch done: alpha answered');
+  assert.equal(server.requests.length, 4);
+  assert.ok(server.requests[2].body.messages.some((message) => message.role === 'user' && message.content === 'do the next item'));
+  assert.match(JSON.stringify(server.requests[3].body.messages), /peer finished the item/);
+});
+
 test('nothing under src names the hyperagent project', () => {
   const offenders = [];
   const walk = (dir) => {
