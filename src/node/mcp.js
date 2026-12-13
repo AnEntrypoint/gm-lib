@@ -45,7 +45,7 @@ export const runMcpServer = ({ root, home, env = process.env, input = process.st
       const finished = await run.finish(String(args.witness ?? ''));
       if (!finished.finished) return text(JSON.stringify({ error: 'finish refused', blockers: finished.blockers }), true);
       await open();
-      return text('finished');
+      return text(JSON.stringify({ ok: true, finished: true, output: String(args.witness ?? '') }));
     }
     return null;
   };

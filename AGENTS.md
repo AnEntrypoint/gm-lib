@@ -116,6 +116,10 @@ Usage: `inputTokens` excludes cached input, which is reported as `cacheReadToken
 
 `gm mcp` (`src/node/mcp.js`) is the standard stdio MCP server (protocol 2024-11-05): `initialize`, `ping`, `tools/list` and `tools/call` for `run_code` and `finish`. One run lives for the server's life; a successful `finish` starts the next. Witness: `test/mcp.test.js`. Decided: this is the MCP surface; the parity witness against the gm MCP server is not run here, because that server is not connected.
 
+## Parity with gm
+
+`npm run parity -- <path to gm>` (default `/config/.gmnew/current/gm`) starts gm's own server (`gm serve --workspace <dir>`) and `gm mcp` on the same four-step task list: read gm's skill (gm only), write `note.txt`, edit it with the same arguments, check it with a shell command, then finish with the same witness. It exits 1 on any mismatch: the file on disk, a failed task, a refused finish, or a finish that does not echo its witness. Both servers and gm's worker are stopped by pid when it ends. It runs live, so it is not in the suite. `edit_file` accepts gm's `old`, `new` and `replaceAll` names as aliases (decided in the parity run).
+
 ## Install witness
 
 `npm install --prefix <scratch> github:AnEntrypoint/gm-lib` installed the package from `main` (one package added), and `<scratch>/node_modules/.bin/gm --version` printed `gm-lib 0.1.0`. It needs network, so the suite does not run it; `test/readme.test.js` checks the packed tarball instead.

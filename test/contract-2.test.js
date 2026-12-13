@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createGmEngine, createGmSession, defineTool, onGmStatus } from '../src/index.js';
@@ -60,4 +60,17 @@ test('streamed tool arguments show as activity while they arrive', async (t) => 
   t.after(() => session.close());
   await session.prompt('echo it');
   assert.ok(seen.includes('writing echo'));
+});
+
+test('edit_file takes the gm names old, new and replaceAll as aliases', async (t) => {
+  const { createFileTools } = await import('../src/index.js');
+  const dir = mkdtempSync(join(tmpdir(), 'gm-lib-alias-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { createNodeHost } = await import('../src/node/index.js');
+  const host = createNodeHost({ root: dir, home: dir });
+  const edit = createFileTools(host).find((tool) => tool.name === 'edit_file');
+  writeFileSync(join(dir, 'note.txt'), 'alpha beta beta');
+  await edit.execute({ path: 'note.txt', old: 'beta', new: 'gamma', replaceAll: true }, {});
+  assert.equal(readFileSync(join(dir, 'note.txt'), 'utf8'), 'alpha gamma gamma');
+  await assert.rejects(edit.execute({ path: 'note.txt', new: 'x' }, {}), /old_string/);
 });

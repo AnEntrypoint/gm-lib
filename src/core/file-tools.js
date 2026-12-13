@@ -337,6 +337,10 @@ export const applyEdit = (text, { oldString, newString, replaceAll = false }) =>
   return replaceAll ? text.split(needle).join(replacement) : text.replace(needle, () => replacement);
 };
 
+const EDIT_ALIASES = { old: 'old_string', new: 'new_string', replaceAll: 'replace_all' };
+
+const editAliases = (input) => (input !== null && typeof input === 'object' && !Array.isArray(input) ? Object.fromEntries(Object.entries(input).map(([key, value]) => [EDIT_ALIASES[key] ?? key, value])) : input);
+
 const editTool = (host, op) => ({
   name: 'edit_file',
   description: 'Replace old_string with new_string in an existing file. old_string must match the file exactly, including whitespace, and appear exactly once unless replace_all is true, which replaces every occurrence.',
@@ -345,11 +349,11 @@ const editTool = (host, op) => ({
     old_string: { type: 'string', description: 'The exact text to replace.' },
     new_string: { type: 'string', description: 'The replacement text.' },
     replace_all: { type: 'boolean', description: 'Set true only when every occurrence of old_string should be replaced. Defaults to false.' },
-  }, ['path', 'old_string', 'new_string']),
+  }, ['path']),
   idempotent: false,
   execute: async (input) => {
     const { absolutePath, shownPath } = pathsFor(host.workspace);
-    const args = decodeArgs('edit_file', input, EDIT_FIELDS);
+    const args = decodeArgs('edit_file', editAliases(input), EDIT_FIELDS);
     const path = args.requiredString('path');
     const oldString = args.requiredString('old_string');
     const newString = args.requiredString('new_string');

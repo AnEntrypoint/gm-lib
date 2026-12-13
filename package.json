@@ -25,7 +25,8 @@
   "scripts": {
     "check": "node scripts/check.mjs",
     "test": "node --test test/*.test.js",
-    "witness": "node scripts/witness-live.mjs"
+    "witness": "node scripts/witness-live.mjs",
+    "parity": "node scripts/parity-gm.mjs"
   },
   "repository": "https://github.com/AnEntrypoint/gm-lib.git",
   "license": "MIT",
