@@ -26,3 +26,4 @@ export { createGm } from './core/sdk.js';
 export { posix } from './core/posix.js';
 export { runGmTui, feedGmTui, interruptGmTui, resizeGmTui, storageHistory } from './tui/tui.js';
 export { createTranscript } from './tui/transcript.js';
+export { verifyClaim, VERDICTS } from './core/verify.js';

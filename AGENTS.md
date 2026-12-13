@@ -99,6 +99,10 @@ A model's tool-call arguments stream as `tool_args_delta` events (`{ id, name, i
 
 Usage: `inputTokens` excludes cached input, which is reported as `cacheReadTokens`; a session's context count adds the cache reads and writes back. Anthropic's `message_delta` reports only the fields it carries, so its `inputTokens` from `message_start` survives. A chat model's reasoning is returned as `reasoning`, stored on the assistant message, and sent back as `reasoning_content` on later requests (Anthropic thinking blocks are not replayed: they need signatures the library does not keep). A tool may return `{ type: 'gm.tool-content', blocks }` with `text` and `image` (`mediaType`, `data` base64) blocks; each protocol encodes them. `auto` with no model list uses the configured fallbacks. A key-limit refusal (402, or a 403 that names a limit) moves to the next model at once; a 429 or a 5xx is retried on the same model with a bounded wait. Auto ranks the callable models and, for a key with no credit, uses free models that offer tools only. `test/provider.test.js` witnesses each path.
 
+## Claim verification
+
+`verifyClaim({ claim, checkers, refuteAt, minValid, check })` in `src/core/verify.js` runs the checkers (`check({ claim, index })` returns `refuted` or `holds`; a throw casts no vote). Two refutations kill the claim; fewer than two valid votes leave it unverified; otherwise it is verified. The library does not spawn checkers itself: the host supplies `check`. No run_code verb wraps it yet.
+
 ## Install witness
 
 `npm install --prefix <scratch> github:AnEntrypoint/gm-lib` installed the package from `main` (one package added), and `<scratch>/node_modules/.bin/gm --version` printed `gm-lib 0.1.0`. It needs network, so the suite does not run it; `test/readme.test.js` checks the packed tarball instead.
