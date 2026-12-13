@@ -80,7 +80,7 @@ export const createNodeBash = ({ root, shell = 'bash', env = process.env }) => {
   return { bash, cancelBash };
 };
 
-export const createNodeHost = ({ root = process.cwd(), home = homedir(), shell = 'bash', ask, sessionDir, env = process.env, version = 'gm (gm-lib, node)', environmentPrompt } = {}) => {
+export const createNodeHost = ({ root = process.cwd(), home = homedir(), shell = 'bash', ask, sessionDir, env = process.env, version = 'gm (gm-lib, node)', environmentPrompt, fetch } = {}) => {
   const workspace = resolve(root);
   const { bash, cancelBash } = createNodeBash({ root: workspace, shell, env });
   const runtime = nodeRuntime(workspace, shell);
@@ -97,6 +97,7 @@ export const createNodeHost = ({ root = process.cwd(), home = homedir(), shell =
     runCode: createNodeRunCode(workspace),
     ask,
     localState: () => ({ run: { cwd: workspace } }),
+    ...(fetch ? { fetch } : {}),
     processInfo: () => ({ cwd: workspace, execPath: process.execPath, pid: process.pid, platform: platform(), version: process.version, release: release(), homedir: home, tmpdir: tmpdir(), parallelism: availableParallelism() }),
   };
 };

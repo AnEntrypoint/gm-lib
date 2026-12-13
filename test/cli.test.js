@@ -1,0 +1,45 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { parseArgs } from '../src/node/cli.js';
+import { parseEnvFile } from '../src/node/settings.js';
+import { startProviderServer } from './support/fake-provider.js';
+
+const run = promisify(execFile);
+const BIN = fileURLToPath(new URL('../bin/gm.js', import.meta.url));
+
+test('gm -p runs one turn against the provider and exits', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gm-lib-cli-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'in.txt'), 'cli input\n');
+  writeFileSync(join(dir, 'keys.env'), 'OPENROUTER_API_KEY="cli-secret"\n');
+  const server = await startProviderServer([
+    { tools: [{ name: 'read_file', args: { path: 'in.txt' } }, { name: 'Bash', args: { command: 'echo from-shell' } }] },
+    { tools: [{ name: 'write_file', args: { path: 'out.txt', content: 'written by gm\n' } }] },
+    { text: 'finished the cli turn' },
+  ]);
+  t.after(() => server.close());
+  const { stdout, stderr } = await run(process.execPath, [BIN, '--env-file', join(dir, 'keys.env'), '--base-url', server.url, '-m', 'fake/model', '--trace', '-p', 'do it'], { cwd: dir, env: { PATH: process.env.PATH, HOME: dir } });
+  assert.equal(stdout, 'finished the cli turn\n');
+  assert.match(stderr, /\[read_file in.txt\]\n\[Bash echo from-shell\]\n\[write_file out.txt\]/);
+  assert.equal(readFileSync(join(dir, 'out.txt'), 'utf8'), 'written by gm\n');
+  assert.equal(server.requests[0].headers.authorization, 'Bearer cli-secret');
+  assert.ok(!stdout.includes('cli-secret') && !stderr.includes('cli-secret'));
+});
+
+test('gm reports a bad option and its version', async () => {
+  await assert.rejects(run(process.execPath, [BIN, '--nope']), (error) => error.code === 2 && /unknown option '--nope'/.test(error.stderr));
+  const { stdout } = await run(process.execPath, [BIN, '--version']);
+  assert.match(stdout, /^gm-lib \d+\.\d+\.\d+\n$/);
+});
+
+test('arguments and .env files parse', () => {
+  assert.deepEqual(parseArgs(['-p', 'hello world', '-c']), { words: ['hello world'], print: true, continue: true });
+  assert.deepEqual(parseArgs(['--model=x/y', 'fix', 'it']), { words: ['fix', 'it'], model: 'x/y' });
+  assert.deepEqual(parseEnvFile('A=1\nexport B="two"\n# c\nC=3 # note\n'), { A: '1', B: 'two', C: '3' });
+});

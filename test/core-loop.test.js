@@ -1,0 +1,139 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createGmEngine, createGmSession, defineTool } from '../src/index.js';
+import { createNodeHost } from '../src/node/index.js';
+import { fakeSettings, scriptedProvider, toolMessages } from './support/fake-provider.js';
+
+const workspace = (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gm-lib-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, 'home'));
+  mkdirSync(join(dir, 'ws'));
+  return { root: join(dir, 'ws'), home: join(dir, 'home') };
+};
+
+const sessionFor = async (t, steps, options = {}) => {
+  const { root, home } = workspace(t);
+  const provider = scriptedProvider(steps);
+  const host = createNodeHost({ root, home, fetch: provider.fetch, ...options.host });
+  const events = [];
+  const session = await createGmSession({ host, settings: fakeSettings(), interactive: false, onEvent: (event) => events.push(event), ...options.session });
+  t.after(() => session.close());
+  return { session, provider, events, root, home, host };
+};
+
+test('the engine streams text and runs a tool between model calls', async () => {
+  const provider = scriptedProvider([{ text: 'checking', tools: [{ name: 'echo', args: { word: 'hi' } }] }, { text: 'the tool said hi' }]);
+  const echo = defineTool('echo', 'echo a word', { word: { type: 'string' } }, ['word'], async ({ word }) => `echo:${word}`, { idempotent: true });
+  const engine = createGmEngine({ model: 'fake/model', provider: { name: 'fake', baseUrl: 'https://fake.invalid/v1' }, apiKey: 'k', tools: [echo], fetch: provider.fetch });
+  const turn = engine.prompt('say hi');
+  const types = [];
+  for await (const event of turn) types.push(event.type);
+  const result = await turn.result;
+  assert.equal(result.stopReason, 'end_turn');
+  assert.deepEqual([...new Set(types)], ['text_delta', 'tool_start', 'tool_end']);
+  assert.equal(provider.requests.length, 2);
+  assert.deepEqual(toolMessages(provider.requests[1].body), [{ role: 'tool', tool_call_id: 'call_0_0', content: 'echo:hi' }]);
+  assert.equal(engine.messages.at(-1).text, 'the tool said hi');
+  assert.equal(provider.requests[0].headers.authorization, 'Bearer k');
+});
+
+test('a session reads a file, runs a shell command and writes a file on the real filesystem', async (t) => {
+  const steps = [
+    { tools: [{ name: 'read_file', args: { path: 'in.txt' } }, { name: 'Bash', args: { command: 'printf shell-ok' } }] },
+    { tools: [{ name: 'write_file', args: { path: 'out/result.txt', content: 'done\n' } }] },
+    { text: 'all three steps finished' },
+  ];
+  const { session, provider, root } = await sessionFor(t, steps);
+  writeFileSync(join(root, 'in.txt'), 'alpha line\n');
+  const text = await session.prompt('do the three steps');
+  assert.equal(text, 'all three steps finished');
+  const results = toolMessages(provider.requests[1].body).map((message) => message.content);
+  assert.match(results[0], /alpha line/);
+  assert.match(results[1], /"exit_code":0/);
+  assert.match(results[1], /shell-ok/);
+  assert.equal(readFileSync(join(root, 'out/result.txt'), 'utf8'), 'done\n');
+  assert.equal(session.usage.turns, 1);
+});
+
+test('the system prompt carries the environment, the runtime context and the project AGENTS.md', async (t) => {
+  const { session, provider, root } = await sessionFor(t, [{ text: 'ok' }]);
+  writeFileSync(join(root, 'AGENTS.md'), '- project rule: use tabs\n');
+  await session.prompt('hello');
+  const system = provider.requests[0].body.messages[0];
+  assert.equal(system.role, 'system');
+  assert.match(system.content, /You are gm/);
+  assert.match(system.content, /a Node CLI/);
+  assert.match(system.content, /project rule: use tabs/);
+  assert.ok(system.content.includes(`workspace_root: ${root}`));
+  assert.doesNotMatch(system.content, /just-bash|emscripten/);
+});
+
+test('ask mode asks before a write and a refusal leaves the file untouched', async (t) => {
+  const questions = [];
+  const steps = [{ tools: [{ name: 'write_file', args: { path: 'blocked.txt', content: 'x' } }] }, { text: 'it was refused' }];
+  const { session, provider, root } = await sessionFor(t, steps, { host: { ask: async (question) => questions.push(question) && 'n' }, session: { interactive: true, permissionMode: 'ask' } });
+  await session.prompt('write it');
+  assert.equal(questions.length, 1);
+  assert.match(questions[0], /Allow write_file blocked.txt/);
+  assert.match(toolMessages(provider.requests[1].body)[0].content, /permission denied/);
+  assert.equal(existsSync(join(root, 'blocked.txt')), false);
+});
+
+test('rewind restores the files a turn changed and drops the turn', async (t) => {
+  const steps = [{ tools: [{ name: 'edit_file', args: { path: 'a.txt', old_string: 'one', new_string: 'two' } }] }, { text: 'edited' }];
+  const { session, root } = await sessionFor(t, steps);
+  writeFileSync(join(root, 'a.txt'), 'one\n');
+  await session.prompt('edit a.txt');
+  assert.equal(readFileSync(join(root, 'a.txt'), 'utf8'), 'two\n');
+  assert.match(await session.undo.diff(), /-one\n\+two/);
+  const { turns, files } = await session.rewind(1);
+  assert.equal(turns, 1);
+  assert.deepEqual(files, ['a.txt']);
+  assert.equal(readFileSync(join(root, 'a.txt'), 'utf8'), 'one\n');
+  assert.equal(session.messageCount(), 0);
+});
+
+test('a session is saved under the host session directory and resumes as latest', async (t) => {
+  const { session, root, home, host } = await sessionFor(t, [{ text: 'first answer' }]);
+  await session.prompt('remember this');
+  assert.ok(host.sessionDir.startsWith(join(home, '.gm', 'projects')));
+  const provider = scriptedProvider([{ text: 'second answer' }]);
+  const again = await createGmSession({ host: createNodeHost({ root, home, fetch: provider.fetch }), settings: fakeSettings(), interactive: false, resume: 'latest' });
+  t.after(() => again.close());
+  assert.equal(again.id, session.id);
+  assert.equal(again.resumed, true);
+  await again.prompt('and now?');
+  assert.deepEqual(provider.requests[0].body.messages.filter((message) => message.role === 'user').map((message) => message.content.split('\n')[0]), ['remember this', 'and now?']);
+});
+
+test('run_code calls verbs from cjs and esm bodies in Node', async (t) => {
+  const steps = [
+    { tools: [{ name: 'run_code', args: { body: "const text = await gm.read_file({ path: 'n.txt' });\nreturn { cjs: text.includes('42'), path: require('node:path').basename('/a/b.txt') };" } }] },
+    { tools: [{ name: 'run_code', args: { format: 'esm', body: "import { read_file } from 'gm';\nimport { basename } from 'node:path';\nreturn { esm: (await read_file({ path: 'm.txt' })).includes('43'), base: basename('/x/y.js') };" } }] },
+    { text: 'ran both' },
+  ];
+  const { session, provider, root } = await sessionFor(t, steps);
+  writeFileSync(join(root, 'n.txt'), 'answer 42\n');
+  writeFileSync(join(root, 'm.txt'), 'answer 43\n');
+  await session.prompt('run code');
+  assert.deepEqual(JSON.parse(toolMessages(provider.requests[1].body)[0].content).value, { cjs: true, path: 'b.txt' });
+  assert.deepEqual(JSON.parse(toolMessages(provider.requests[2].body)[1].content).value, { esm: true, base: 'y.js' });
+});
+
+test('a provider error surfaces with the key redacted and the turn fails', async (t) => {
+  const { session } = await sessionFor(t, [{ status: 400, error: 'bad key test-key here' }]);
+  await assert.rejects(session.prompt('hi'), (error) => /HTTP 400/.test(error.message) && !error.message.includes('test-key'));
+});
+
+test('a timed-out shell command is stopped and reported', async (t) => {
+  const steps = [{ tools: [{ name: 'Bash', args: { command: 'sleep 30', timeout: 1 } }] }, { text: 'gave up' }];
+  const { session, provider } = await sessionFor(t, steps);
+  const started = Date.now();
+  await session.prompt('wait');
+  assert.ok(Date.now() - started < 10000);
+  assert.match(toolMessages(provider.requests[1].body)[0].content, /TimeoutExpired/);
+});

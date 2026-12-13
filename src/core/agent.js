@@ -35,6 +35,7 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
   const undo = createUndo((payload) => host.fsOp(payload));
   const hostTools = tools ?? createGmHostTools(interactive ? host : { ...host, ask: undefined }, extraTools);
   let current = { ...settings };
+  const engineBase = (model) => ({ ...providerOptions(current, model), ...(host?.fetch ? { fetch: host.fetch } : {}) });
   let active = null;
   let plan = false;
   let title = record?.title;
@@ -43,7 +44,7 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
     if (active) active.steer(text);
     else session.prompt(text).catch(() => {});
   };
-  if (!tools) hostTools.push(createAgentTool({ host, rootTools: () => hostTools, engineOptions: (model) => providerOptions(current, model), deliver, profiles, systemPrompt }));
+  if (!tools) hostTools.push(createAgentTool({ host, rootTools: () => hostTools, engineOptions: (model) => engineBase(model), deliver, profiles, systemPrompt }));
   permissions.wrap(hostTools);
   if (host?.fsOp) undo.wrap(hostTools);
   let id = record?.id ?? store.newId();
@@ -51,7 +52,7 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
   let instructions = freshInstructions();
   const build = (messages) => {
     const next = createGmEngine({
-      ...providerOptions(current, undefined),
+      ...engineBase(undefined),
       instructions: plan ? `${systemPrompt}\n\n${PLAN_NOTE}` : systemPrompt,
       tools: plan ? visibleTools(PROFILES.plan, hostTools) : hostTools,
       contextMessages: () => instructions.contextMessages(),
@@ -163,7 +164,7 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
       rebuild();
     },
     async compact() {
-      const helper = createGmEngine({ ...providerOptions(current, undefined), instructions: systemPrompt, tools: [], sessionId: id });
+      const helper = createGmEngine({ ...engineBase(undefined), instructions: systemPrompt, tools: [], sessionId: id });
       helper.setMessages(structuredClone(engine.messages));
       const turn = helper.prompt(COMPACT_PROMPT);
       for await (const event of turn) void event;
