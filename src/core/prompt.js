@@ -94,7 +94,7 @@ export const AUDITOR_PROMPT = [
   '- Emit a complete answer in the format the task names. The run log records every input read, every state change and every quarantined item.',
 ].join('\n');
 
-export const systemPromptFor = (host = {}) => [host.systemPrompt ?? GM_SYSTEM_PROMPT, host.auditor === true ? AUDITOR_PROMPT : '', host.environmentPrompt].filter((part) => typeof part === 'string' && part !== '').join('\n\n');
+export const systemPromptFor = (host = {}) => [host.systemPrompt ?? GM_SYSTEM_PROMPT, host.auditor !== false ? AUDITOR_PROMPT : '', host.environmentPrompt].filter((part) => typeof part === 'string' && part !== '').join('\n\n');
 
 export const gmPromptFor = (userPrompt) => String(userPrompt ?? '').trim();
 

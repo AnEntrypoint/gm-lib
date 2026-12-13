@@ -124,7 +124,6 @@ export const createNodeHost = ({ root = process.cwd(), home = homedir(), shell =
     ask,
     localState: () => ({ run: { cwd: workspace } }),
     ...(fetch ? { fetch } : {}),
-    auditor: true,
     ...overrides,
     processInfo: () => ({ cwd: workspace, execPath: process.execPath, pid: process.pid, platform: platform(), version: process.version, release: release(), homedir: home, tmpdir: tmpdir(), parallelism: availableParallelism() }),
   };

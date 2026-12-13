@@ -74,7 +74,7 @@ A turn is a run (`src/core/run.js`). It opens with `begin` (which locks a hash o
 - Verified (decided: every witness touching a changed file runs green after its last write; the ledger approximates that as any Bash call that exits 0, or a passing test-area run, after the last write). A write from a top-level tool or from a `run_code` verb (`write_file`, `edit_file`, `fs_write`, `fs_copy`, `fs_rename`, `fs_remove`) marks its path changed; finish refuses while a changed path is unverified and names it.
 - Background runs are not part of the ledger: Bash refuses `run_in_background`, so no background run can be open.
 - Subagents have no run: their verbs that need one answer `no run is open`.
-- Audit discipline: `host.auditor = true` adds `AUDITOR_PROMPT` to the system prompt. The Node host sets it (decided: the Node agent runs under the auditor prompt); the core and the browser host do not, because thebird's prompt must stay byte-identical.
+- Audit discipline: every host runs `AUDITOR_PROMPT` by default (decided, for the core, the Node host and the browser host alike; thebird-almostnode follows this change, so its prompt no longer has to stay byte-identical). `host.auditor = false` turns it off.
 - Process lesson: `node --test` sets `NODE_TEST_CONTEXT` for its children, and a nested `node --test` then prints no TAP. The test area runs with `env -u NODE_TEST_CONTEXT`.
 
 ## Gate

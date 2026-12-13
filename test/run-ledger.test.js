@@ -110,7 +110,8 @@ test('housekeeping removes an empty test area and logs it; the audit prompt is a
   assert.equal(await run.housekeep(), true);
   assert.equal(existsSync(join(root, 'work', 'ephemeral', 'run-house')), false);
   assert.deepEqual(logOf(host).map((event) => event.kind), ['begin', 'asset-begin', 'asset-add', 'asset-clean', 'housekeep']);
-  assert.doesNotMatch(systemPromptFor({}), /Audit discipline/);
+  assert.match(systemPromptFor({}), /Audit discipline/);
+  assert.doesNotMatch(systemPromptFor({ auditor: false }), /Audit discipline/);
   assert.match(systemPromptFor({ auditor: true }), /# Audit discipline/);
   assert.ok(AUDITOR_PROMPT.includes('quarantine'));
 });

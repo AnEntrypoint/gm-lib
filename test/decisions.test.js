@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { createGmSession, createRun, systemPromptFor } from '../src/index.js';
 import { createNodeHost } from '../src/node/index.js';
 import { createNodeRunCode } from '../src/node/run-code.js';
+import { pageHostDefaults } from '../src/browser/core.js';
 import { fakeSettings, scriptedProvider } from './support/fake-provider.js';
 
 const sandbox = (t) => {
@@ -16,12 +17,13 @@ const sandbox = (t) => {
   return { root: join(dir, 'ws'), home: join(dir, 'home') };
 };
 
-test('the Node host runs the audit prompt by default, and the browser host does not', (t) => {
+test('every host runs the audit prompt by default; host.auditor false turns it off', (t) => {
   const { root, home } = sandbox(t);
-  assert.equal(createNodeHost({ root, home }).auditor, true);
-  assert.equal(createNodeHost({ root, home, auditor: false }).auditor, false);
-  assert.doesNotMatch(systemPromptFor({ workspace: root, environmentPrompt: 'x' }), /Audit discipline/);
+  assert.match(systemPromptFor({ workspace: root, environmentPrompt: 'x' }), /# Audit discipline/);
   assert.match(systemPromptFor(createNodeHost({ root, home })), /# Audit discipline/);
+  assert.match(systemPromptFor(pageHostDefaults()), /# Audit discipline/);
+  assert.doesNotMatch(systemPromptFor({ auditor: false, environmentPrompt: 'x' }), /Audit discipline/);
+  assert.doesNotMatch(systemPromptFor(createNodeHost({ root, home, auditor: false })), /Audit discipline/);
 });
 
 test('a session on the Node host sends the audit prompt in its system message', async (t) => {
