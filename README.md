@@ -98,7 +98,7 @@ session.events.emit('tab-title', { value: 'Marrow chat' }); // the host fires it
 
 A source registered later is in the agent's instructions from the next turn, and `events_sources()` lists what is registered now.
 
-Subscriptions persist in `<session folder>/events.json`, through the host's `fsOp`, and survive a reload. Every firing is appended to `events.json.log`. A source fires at most 10 times a minute per subscription and 60 times a minute in all, and an identical event within a second is fired once. The bus is also exported for hosts that run their own loop: `createEventBus`, `createSourceRegistry`, `sourceInstructions`.
+Subscriptions persist in `<session folder>/events.json`, through the host's `fsOp`, and survive a reload. Every firing is appended to `events.json.log`, which rotates to `events.json.log.1` at 1 MB. A source fires at most 10 times a minute per subscription and 60 times a minute in all, and an identical event within a second is fired once. The bus is also exported for hosts that run their own loop: `createEventBus`, `createSourceRegistry`, `sourceInstructions`.
 
 ## From an MCP client
 

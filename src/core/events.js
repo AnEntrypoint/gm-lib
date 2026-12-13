@@ -5,7 +5,7 @@ const MIN_EVERY_MS = 1000;
 const WINDOW_MS = 60000;
 const ACTION_TYPES = ['prompt', 'run_code', 'notify'];
 const SOURCE_NAME = /^[a-z][a-z0-9-]{0,39}$/;
-const DEFAULT_LIMITS = Object.freeze({ perSubscription: 10, global: 60, dedupeMs: 1000 });
+const DEFAULT_LIMITS = Object.freeze({ perSubscription: 10, global: 60, dedupeMs: 1000, logBytes: 1000000 });
 
 export const everyMs = (value) => {
   if (typeof value === 'number') {
@@ -55,7 +55,15 @@ export const createEventBus = ({ host, path, actions = {}, limits = {}, now = ()
   };
 
   const save = () => host.fsOp({ op: 'write', path, content: `${JSON.stringify({ version: 1, subscriptions: [...subs.values()] }, null, 2)}\n` });
-  const log = (entry) => host.fsOp({ op: 'write', path: `${path}.log`, append: true, content: `${JSON.stringify({ at: now(), ...entry })}\n` });
+  const log = async (entry) => {
+    const target = `${path}.log`;
+    const info = await host.fsOp({ op: 'stat', path: target });
+    if (info.exists && info.size >= config.logBytes) {
+      await host.fsOp({ op: 'remove', path: `${target}.1`, force: true });
+      await host.fsOp({ op: 'rename', from: target, to: `${target}.1` });
+    }
+    await host.fsOp({ op: 'write', path: target, append: true, content: `${JSON.stringify({ at: now(), ...entry })}\n` });
+  };
 
   const load = () => {
     if (loaded === null) {
