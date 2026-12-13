@@ -112,8 +112,8 @@ test('a session is saved under the host session directory and resumes as latest'
 
 test('run_code calls verbs from cjs and esm bodies in Node', async (t) => {
   const steps = [
-    { tools: [{ name: 'run_code', args: { body: "const text = await gm.read_file({ path: 'n.txt' });\nreturn { cjs: text.includes('42'), path: require('node:path').basename('/a/b.txt') };" } }] },
-    { tools: [{ name: 'run_code', args: { format: 'esm', body: "import { read_file } from 'gm';\nimport { basename } from 'node:path';\nreturn { esm: (await read_file({ path: 'm.txt' })).includes('43'), base: basename('/x/y.js') };" } }] },
+    { tools: [{ name: 'run_code', args: { body: "const text = await read_file({ path: 'n.txt' });\nreturn { cjs: text.includes('42'), path: require('node:path').basename('/a/b.txt') };" } }] },
+    { tools: [{ name: 'run_code', args: { format: 'esm', body: "import { basename } from 'node:path';\nreturn { esm: (await read_file({ path: 'm.txt' })).includes('43'), base: basename('/x/y.js') };" } }] },
     { text: 'ran both' },
   ];
   const { session, provider, root } = await sessionFor(t, steps);
@@ -128,7 +128,7 @@ test('run_code replies are the value alone: console only when printed, failures 
   const steps = [
     { tools: [{ name: 'run_code', args: { body: "return { a: 1 };" } }] },
     { tools: [{ name: 'run_code', args: { body: "console.log('hi'); return 2;" } }] },
-    { tools: [{ name: 'run_code', args: { body: "return await gm.fs_stat({ path: 'in.txt' });" } }] },
+    { tools: [{ name: 'run_code', args: { body: "return await fs_stat({ path: 'in.txt' });" } }] },
     { tools: [{ name: 'run_code', args: { body: "throw new Error('boom');" } }] },
     { text: 'checked' },
   ];
@@ -145,7 +145,7 @@ test('run_code replies are the value alone: console only when printed, failures 
 
 test('a session runs from a directory with no git repository', async (t) => {
   const { session, provider, root } = await sessionFor(t, [
-    { tools: [{ name: 'run_code', args: { body: "await gm.write_file({ path: 'note.txt', content: 'kept' });\nreturn String(await gm.read_file({ path: 'note.txt' }));" } }] },
+    { tools: [{ name: 'run_code', args: { body: "await write_file({ path: 'note.txt', content: 'kept' });\nreturn String(await read_file({ path: 'note.txt' }));" } }] },
     { text: 'done' },
   ], { session: { surface: 'code' } });
   await session.prompt('write and read a note');
@@ -190,7 +190,7 @@ test('host extra tools reach the model, gate in ask mode and show to read-only s
 test('the default surface offers run_code alone and its verbs reach every tool', async (t) => {
   const extraTools = (toolHost) => [defineTool('host_publish', 'publish', { id: { type: 'string' } }, ['id'], async ({ id }) => `published ${id} from ${toolHost.workspace}`, { gatedIn: ['ask'] })];
   const steps = [
-    { tools: [{ name: 'run_code', args: { body: "const text = await gm.read_file({ path: 'in.txt' });\nconst shell = await gm.Bash({ command: 'printf shell-ok' });\nconst published = await gm.host_publish({ id: 'site' });\nreturn { read: text.includes('alpha'), shell: String(shell).includes('shell-ok'), published };" } }] },
+    { tools: [{ name: 'run_code', args: { body: "const text = await read_file({ path: 'in.txt' });\nconst shell = await Bash({ command: 'printf shell-ok' });\nconst published = await host_publish({ id: 'site' });\nreturn { read: text.includes('alpha'), shell: String(shell).includes('shell-ok'), published };" } }] },
     { text: 'done' },
   ];
   const { session, provider, root } = await sessionFor(t, steps, { host: { extraTools }, session: { surface: 'code' } });
@@ -202,13 +202,13 @@ test('the default surface offers run_code alone and its verbs reach every tool',
 
 test('plan mode under the default surface offers run_code with only the read verbs', async (t) => {
   const steps = [
-    { tools: [{ name: 'run_code', args: { body: "try { await gm.write_file({ path: 'x.txt', content: 'y' }); return 'wrote'; } catch (error) { return String(error.message); }" } }] },
+    { tools: [{ name: 'run_code', args: { body: "try { await write_file({ path: 'x.txt', content: 'y' }); return 'wrote'; } catch (error) { return String(error.message); }" } }] },
     { text: 'refused' },
   ];
   const { session, provider, root } = await sessionFor(t, steps, { session: { surface: 'code' } });
   session.setPlan(true);
   await session.prompt('try to write');
   assert.deepEqual(provider.requests[0].body.tools.map((tool) => tool.function.name), ['run_code']);
-  assert.match(toolMessages(provider.requests[1].body)[0].content, /unknown verb: write_file/);
+  assert.match(toolMessages(provider.requests[1].body)[0].content, /write_file is not defined/);
   assert.equal(existsSync(join(root, 'x.txt')), false);
 });

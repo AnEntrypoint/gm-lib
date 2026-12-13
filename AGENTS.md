@@ -16,7 +16,7 @@ The gm agent extracted from thebird-almostnode (`web/gm-*.js`) so it runs on a N
 - `host.environmentPrompt` is appended to `GM_SYSTEM_PROMPT`; `host.systemPrompt` replaces the base. The thebird text lives in `src/browser/prompt.js`.
 - `host.runtime` fills `<gm-turn-context>` (operating system, shell, git). Without it the browser values are used (`emscripten`, `just-bash`, no git).
 - Extra tools come in through `host.extraTools` (an array, or a function of the tool host that returns one) or the `extraTools` option of `createGmSession`. A tool with `gatedIn: ['ask']` asks before running in that permission mode; a tool with `readOnly: true` is offered to the explore and plan subagents. thebird's `thebird_register`/`thebird_unregister` need `gatedIn: ['ask']`, and `thebird_pane`/`thebird_ports` need `readOnly: true`, to keep their old behaviour.
-- `surface` (`code` or `all`, from `createGmSession({ surface })`, the Node `--surface` flag or `host.surface`) decides what the model is offered. `code` (the default) offers `run_code` alone; every other host tool, extra tool and `Agent` is a verb reached through `gm.<name>(args)`, and permissions still gate each verb. Plan mode offers `run_code` with the read-only profile's verbs. Subagents are always code-only. thebird's tools are verbs under the default surface.
+- `surface` (`code` or `all`, from `createGmSession({ surface })`, the Node `--surface` flag or `host.surface`) decides what the model is offered. `code` (the default) offers `run_code` alone; every other host tool, extra tool and `Agent` is a verb called as a plain function in scope (`<name>(args)`, or `call(name, args)` for any name; there is no `gm` namespace), and permissions still gate each verb. Plan mode offers `run_code` with the read-only profile's verbs. Subagents are always code-only. thebird's tools are verbs under the default surface.
 - `gmSettings(value)` has no global default; the browser adapter's `pageSettings()` reads `window.THEBIRD_GM`, and `runPageTui` passes it to the TUI.
 
 ## Node specifics
@@ -63,13 +63,13 @@ Red check (a git call that fails the run outside a repository): none. Witnesses:
 
 A turn is a run (`src/core/run.js`). It opens with `begin` (which locks a hash of the offered tool surface), records every event in an append-only JSONL log under `<sessionDir>/runs/<run>.jsonl`, and ends with `finish(witness)`, where the witness is the last assistant text.
 
-- Rows: `gm.row_add`, `gm.row_done`, `gm.rows`. The engine ends a turn only when no row is open; otherwise the refusal names each open row and the model answers again. After 3 refusals the turn ends and the log records `finish-forced`.
+- Rows: `row_add`, `row_done`, `rows`. The engine ends a turn only when no row is open; otherwise the refusal names each open row and the model answers again. After 3 refusals the turn ends and the log records `finish-forced`.
 - Drift: a changed tool surface is a blocker at finish (`schema drift`).
-- Quarantine: a failed tool call whose message names an argument or field is logged with that name; `gm.quarantine({ field, reason })` records an item from a batch, so the body continues with the valid items.
+- Quarantine: a failed tool call whose message names an argument or field is logged with that name; `quarantine({ field, reason })` records an item from a batch, so the body continues with the valid items.
 - Schema: a tool call is checked against its input schema before the tool runs (`src/core/schema.js`): a missing required field or a wrong type is refused, and the error names each field, which quarantine then records. Streamed arguments set the activity to `writing <tool>`.
 - Steps: each tool step appends a `step` event with its tool names, so a run's step count is in its log.
 - Housekeeping: after each step the empty test area of the run is removed and logged.
-- Test area: `gm.tdd_begin`, `gm.tdd_add({ name, body, keep })`, `gm.tdd_run`, `gm.tdd_clean` work in `work/ephemeral/<run>/`, which `tdd_begin` adds to `.gitignore`. Finish refuses an unmarked asset and names it; a kept asset stays.
+- Test area: `tdd_begin`, `tdd_add({ name, body, keep })`, `tdd_run`, `tdd_clean` work in `work/ephemeral/<run>/`, which `tdd_begin` adds to `.gitignore`. Finish refuses an unmarked asset and names it; a kept asset stays.
 - Background runs are not part of the ledger: Bash refuses `run_in_background`, so no background run can be open.
 - Subagents have no run: their verbs that need one answer `no run is open`.
 - Audit discipline: `host.auditor = true` adds `AUDITOR_PROMPT` to the system prompt. The Node host sets it (decided: the Node agent runs under the auditor prompt); the core and the browser host do not, because thebird's prompt must stay byte-identical.
@@ -101,7 +101,7 @@ Usage: `inputTokens` excludes cached input, which is reported as `cacheReadToken
 
 ## Claim verification
 
-`verifyClaim({ claim, checkers, refuteAt, minValid, check })` in `src/core/verify.js` runs the checkers (`check({ claim, index })` returns `refuted` or `holds`; a throw casts no vote). Two refutations kill the claim; fewer than two valid votes leave it unverified; otherwise it is verified. The run_code verb `gm.verify_claim({ claim, checkers })` runs the checkers as explore subagents at once (`CHECKER <n>` in each prompt; a checker that errors casts no vote), then applies `verifyClaim`. The library function takes any `check` the host supplies.
+`verifyClaim({ claim, checkers, refuteAt, minValid, check })` in `src/core/verify.js` runs the checkers (`check({ claim, index })` returns `refuted` or `holds`; a throw casts no vote). Two refutations kill the claim; fewer than two valid votes leave it unverified; otherwise it is verified. The run_code verb `verify_claim({ claim, checkers })` runs the checkers as explore subagents at once (`CHECKER <n>` in each prompt; a checker that errors casts no vote), then applies `verifyClaim`. The library function takes any `check` the host supplies.
 
 ## Relayed from thebird
 

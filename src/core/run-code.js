@@ -1,5 +1,5 @@
 import { decodeArgs, failure } from './tool-args.js';
-import { consoleSink, plainValue } from './code-source.js';
+import { consoleSink, plainValue, verbScope } from './code-source.js';
 import { verifyClaim } from './verify.js';
 
 const BATCH_NOTICE = 'Three run_code bodies in a row each made one verb call; put a step\'s independent calls in one body, for example with Promise.all.';
@@ -140,17 +140,15 @@ const decodeRunCode = (input) => {
   return { body, format, deadline };
 };
 
-const inlineRunner = async ({ body, format }, dispatch) => {
+const inlineRunner = async ({ body, format, names }, dispatch) => {
   if (format === 'esm') failure('run_code format "esm" needs a host runCode adapter');
   const sink = consoleSink();
-  const gm = new Proxy({}, { get: (_, key) => (typeof key === 'string' ? (args) => dispatch(key, args ?? {}) : undefined) });
+  const scope = verbScope(names, dispatch);
   const require = (spec) => {
-    if (spec === 'gm') return gm;
-    if (typeof spec === 'string' && spec.startsWith('gm/')) return gm[spec.slice(3)];
     throw new Error(`Cannot find module '${spec}'`);
   };
   try {
-    const value = await new AsyncFunction('gm', 'console', 'require', `${body}\n`)(gm, sink.api, require);
+    const value = await new AsyncFunction(...scope.names, 'console', 'require', `${body}\n`)(...scope.values, sink.api, require);
     return { ok: true, value: plainValue(value), console: sink.text(), console_dropped: sink.dropped() };
   } catch (error) {
     return { ok: false, error: String(error?.message ?? error), console: sink.text(), console_dropped: sink.dropped() };
@@ -167,7 +165,7 @@ export const createRunCodeTool = (host, siblings, { hostVerbs = HOST_VERBS.map((
   return {
     name: 'run_code',
     get description() {
-      return `Run a JavaScript function body and return its value. gm.<verb>(args) calls a verb, gm.verbs({names:true}) lists names, gm.verbs({name}) gives a description and input schema. MCP tools are verbs named mcp__<server>__<tool>. Verbs: ${names().join(', ')}.`;
+      return `Run a JavaScript function body and return its value. <verb>(args) calls a verb, verbs({names:true}) lists names, verbs({name}) gives a description and input schema, and call(name, args) calls any verb by name. MCP tools are verbs named mcp__<server>__<tool>. Verbs: ${names().join(', ')}.`;
     },
     inputSchema: {
       type: 'object',

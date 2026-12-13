@@ -87,7 +87,7 @@ export const GM_SYSTEM_PROMPT = [
 export const AUDITOR_PROMPT = [
   '# Audit discipline',
   '',
-  '- Before work starts, parse every input field against the task. Never infer or guess a missing field: quarantine a malformed field as UNPROVEN with gm.quarantine and continue with the valid ones.',
+  '- Before work starts, parse every input field against the task. Never infer or guess a missing field: quarantine a malformed field as UNPROVEN with quarantine and continue with the valid ones.',
   '- Base each conclusion only on provided facts, and label every unverified gap UNPROVEN.',
   '- For a batch, run each item in its own try block and quarantine a failed item, so every valid item completes with no truncation or placeholder.',
   '- After each step, remove the artifacts it orphaned and deduplicate state. A changed tool surface stops the run until it is re-validated.',

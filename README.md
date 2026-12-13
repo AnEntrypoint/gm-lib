@@ -35,15 +35,15 @@ gm works in any directory. A directory with no git repository is fine: the runti
 
 ## How a session works
 
-- By default the model is offered one tool, `run_code`. Every other tool is a verb inside it: `await gm.read_file({ path: 'src/index.js' })`, `await gm.Bash({ command: 'npm test' })`. `--surface all` offers each tool at top level instead.
+- By default the model is offered one tool, `run_code`. Every other tool is a verb inside it: `await read_file({ path: 'src/index.js' })`, `await Bash({ command: 'npm test' })`. `--surface all` offers each tool at top level instead.
 - The permission mode decides what asks first: `yolo` (default) runs everything, `auto` asks before shell and code, `ask` also asks before writes.
 - Each turn is saved. `gm -c` continues the latest session in this directory, `gm -r <id>` continues a named one, `gm sessions` lists them. Sessions are kept under `~/.gm/projects/`.
 - Subagents (`Agent`) take a coder, explore or plan profile, and report back to the main session.
 
 ## What every run does on its own
 
-- **Rows.** A turn cannot finish while a row it opened is still open. `gm.row_add({ text })` opens one and `gm.row_done({ id })` closes it; the refusal names each open row.
-- **Test area.** `gm.tdd_begin`, `gm.tdd_add({ name, body, keep })`, `gm.tdd_run` and `gm.tdd_clean` work in `work/ephemeral/<run>/`, which is added to `.gitignore`. A turn cannot finish while an unmarked file is left there, and the refusal names it.
+- **Rows.** A turn cannot finish while a row it opened is still open. `row_add({ text })` opens one and `row_done({ id })` closes it; the refusal names each open row.
+- **Test area.** `tdd_begin`, `tdd_add({ name, body, keep })`, `tdd_run` and `tdd_clean` work in `work/ephemeral/<run>/`, which is added to `.gitignore`. A turn cannot finish while an unmarked file is left there, and the refusal names it.
 - **Run log.** Every turn appends its events to a JSON-lines file under `~/.gm/projects/<dir>/sessions/runs/`: the task, rows, refusals, quarantined items, cleanup and the final answer, which is the turn's witness.
 - **Quarantine.** A failed argument or a failed batch item is recorded by name, and the other items still complete.
 - **Housekeeping.** An empty test area is removed after each step, and the removal is logged.

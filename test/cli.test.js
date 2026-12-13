@@ -39,7 +39,7 @@ test('gm -p under the default surface runs its turn through run_code alone', asy
   writeFileSync(join(dir, 'in.txt'), 'cli input\n');
   writeFileSync(join(dir, 'keys.env'), 'OPENROUTER_API_KEY="cli-secret"\n');
   const server = await startProviderServer([
-    { tools: [{ name: 'run_code', args: { body: "const text = String(await gm.read_file({ path: 'in.txt' }));\nawait gm.write_file({ path: 'out.txt', content: text.toUpperCase() });\nreturn 'copied';" } }] },
+    { tools: [{ name: 'run_code', args: { body: "const text = String(await read_file({ path: 'in.txt' }));\nawait write_file({ path: 'out.txt', content: text.toUpperCase() });\nreturn 'copied';" } }] },
     { text: 'finished the code turn' },
   ]);
   t.after(() => server.close());

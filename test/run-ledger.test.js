@@ -31,9 +31,9 @@ const logOf = (host) => {
 
 test('an open row refuses the finish until the model closes it, and the run log keeps every event in order', async (t) => {
   const steps = [
-    { tools: [{ name: 'run_code', args: { body: "return await gm.row_add({ text: 'write the note' });" } }] },
+    { tools: [{ name: 'run_code', args: { body: "return await row_add({ text: 'write the note' });" } }] },
     { text: 'all done' },
-    { tools: [{ name: 'run_code', args: { body: "return await gm.row_done({ id: 'row-1' });" } }] },
+    { tools: [{ name: 'run_code', args: { body: "return await row_done({ id: 'row-1' });" } }] },
     { text: 'finished' },
   ];
   const { session, provider, host } = await sessionFor(t, steps);
@@ -61,9 +61,9 @@ test('a run locks its tool surface and refuses a finish after the surface change
 test('the run area refuses a finish with an unmarked asset, tdd_clean removes it, and a kept test survives', async (t) => {
   const acceptance = "import test from 'node:test';\nimport assert from 'node:assert/strict';\ntest('adds', () => assert.equal(1 + 1, 2));\n";
   const steps = [
-    { tools: [{ name: 'run_code', args: { body: `await gm.tdd_begin({});\nawait gm.tdd_add({ name: 'acceptance.test.mjs', body: ${JSON.stringify(acceptance)}, keep: true });\nawait gm.tdd_add({ name: 'scratch.txt', body: 'temporary' });\nreturn await gm.tdd_run({});` } }] },
+    { tools: [{ name: 'run_code', args: { body: `await tdd_begin({});\nawait tdd_add({ name: 'acceptance.test.mjs', body: ${JSON.stringify(acceptance)}, keep: true });\nawait tdd_add({ name: 'scratch.txt', body: 'temporary' });\nreturn await tdd_run({});` } }] },
     { text: 'answer' },
-    { tools: [{ name: 'run_code', args: { body: 'return await gm.tdd_clean({});' } }] },
+    { tools: [{ name: 'run_code', args: { body: 'return await tdd_clean({});' } }] },
     { text: 'finished' },
   ];
   const { session, provider, root, host } = await sessionFor(t, steps);
@@ -81,7 +81,7 @@ test('the run area refuses a finish with an unmarked asset, tdd_clean removes it
 });
 
 test('a batch completes its valid items and quarantines the failing one by name', async (t) => {
-  const body = "const out = [];\nfor (const path of ['a.txt', 'missing.txt', 'b.txt']) {\n  try { out.push(String(await gm.read_file({ path })).length > 0); } catch (error) { await gm.quarantine({ field: path, reason: String(error.message) }); }\n}\nreturn out;";
+  const body = "const out = [];\nfor (const path of ['a.txt', 'missing.txt', 'b.txt']) {\n  try { out.push(String(await read_file({ path })).length > 0); } catch (error) { await quarantine({ field: path, reason: String(error.message) }); }\n}\nreturn out;";
   const { session, provider, root, host } = await sessionFor(t, [{ tools: [{ name: 'run_code', args: { body } }] }, { text: 'done' }]);
   writeFileSync(join(root, 'a.txt'), 'A');
   writeFileSync(join(root, 'b.txt'), 'B');
@@ -91,7 +91,7 @@ test('a batch completes its valid items and quarantines the failing one by name'
 });
 
 test('a tool argument the tool does not take is quarantined by its name', async (t) => {
-  const { session, provider, root, host } = await sessionFor(t, [{ tools: [{ name: 'run_code', args: { body: "return await gm.read_file({ path: 'a.txt', bogus: 1 });" } }] }, { text: 'noted' }]);
+  const { session, provider, root, host } = await sessionFor(t, [{ tools: [{ name: 'run_code', args: { body: "return await read_file({ path: 'a.txt', bogus: 1 });" } }] }, { text: 'noted' }]);
   writeFileSync(join(root, 'a.txt'), 'A');
   await session.prompt('read with a bad argument');
   assert.match(toolMessages(provider.requests[1].body)[0].content, /does not take argument/);
@@ -111,5 +111,5 @@ test('housekeeping removes an empty test area and logs it; the audit prompt is a
   assert.deepEqual(logOf(host).map((event) => event.kind), ['begin', 'asset-begin', 'asset-add', 'asset-clean', 'housekeep']);
   assert.doesNotMatch(systemPromptFor({}), /Audit discipline/);
   assert.match(systemPromptFor({ auditor: true }), /# Audit discipline/);
-  assert.ok(AUDITOR_PROMPT.includes('gm.quarantine'));
+  assert.ok(AUDITOR_PROMPT.includes('quarantine'));
 });

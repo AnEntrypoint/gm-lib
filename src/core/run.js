@@ -88,7 +88,7 @@ export const createRun = ({ host, id = newRunId(), task = '' }) => {
       }
       refusals += 1;
       await record({ kind: 'finish-refused', refusal: refusals, blockers });
-      return `Finish is refused: ${blockers.join('; ')}. Close each open row with gm.row_done, and for each unmarked asset call gm.tdd_clean or add it again with keep set; then answer again.`;
+      return `Finish is refused: ${blockers.join('; ')}. Close each open row with row_done, and for each unmarked asset call tdd_clean or add it again with keep set; then answer again.`;
     },
     async step(names) {
       steps += 1;

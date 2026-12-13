@@ -16,7 +16,7 @@ const decide = (refuters) => (body) => {
     return { text: index < refuters ? 'REFUTED' : 'HOLDS' };
   }
   if (body.messages.at(-1).role === 'tool') return { text: 'checked' };
-  return { tools: [{ name: 'run_code', args: { body: `return await gm.verify_claim({ claim: ${JSON.stringify(claim)}, checkers: 3 });` } }] };
+  return { tools: [{ name: 'run_code', args: { body: `return await verify_claim({ claim: ${JSON.stringify(claim)}, checkers: 3 });` } }] };
 };
 
 const verifyWith = async (t, refuters) => {

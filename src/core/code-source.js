@@ -41,3 +41,13 @@ export const wrapBody = ({ body, format, id }) => {
   const rewritten = imports.replace(/(['"])gm(\/[^'"\n]*)?\1/g, (_, quote, rest = '') => `${quote}${own}${rest}${quote}`);
   return `${rewritten}\n${bind}${call(body.slice(imports.length))}`;
 };
+
+const RESERVED_SCOPE = new Set(['console', 'require', 'call']);
+const IDENT = /^[A-Za-z_$][\w$]*$/;
+
+export const verbScope = (names, dispatch) => {
+  const scope = new Map();
+  for (const name of names) if (IDENT.test(name) && !RESERVED_SCOPE.has(name)) scope.set(name, (args) => dispatch(name, args ?? {}));
+  scope.set('call', (name, args) => dispatch(name, args ?? {}));
+  return { names: [...scope.keys()], values: [...scope.values()] };
+};
