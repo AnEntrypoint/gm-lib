@@ -3,17 +3,19 @@ export const EFFORTS = ['default', 'low', 'medium', 'high', 'xhigh'];
 
 const PROTOCOLS = { 'openai-chat-completions': '/chat/completions', 'anthropic-messages': '/messages' };
 const MAX_OUTPUT_TOKENS = 16384;
-const RETRY_BASE_DELAY_MS = 150;
-const MAX_ATTEMPTS = 3;
+const DEFAULT_RETRY = Object.freeze({ attempts: 5, baseMs: 500, maxMs: 16000 });
+const retryOf = (provider) => ({ ...DEFAULT_RETRY, ...(provider.retry ?? {}) });
+const backoffMs = (retry, attempt) => Math.min(retry.maxMs, retry.baseMs * 2 ** (attempt - 1));
+const outageError = (provider, attempts, cause) => new Error(`network or provider outage: ${provider.name} at ${new URL(provider.endpoint).host} did not answer after ${attempts} attempts (${cause.message}); check the network and the provider's status before the key or the model`);
 
 const keyRefused = (status, detail) => status === 402 || (status === 403 && /limit|credit|quota|billing/i.test(detail));
 
 const isRetryableStatus = (status) => status === 429 || (status >= 500 && status <= 599 && status !== 501 && status !== 505);
 
-const retryDelayMs = (response, attempt) => {
+const retryDelayMs = (response, attempt, retry) => {
   const raw = response.headers.get('retry-after')?.trim() ?? '';
   if (/^\d+$/.test(raw)) return Number(raw) * 1000;
-  return attempt * RETRY_BASE_DELAY_MS;
+  return backoffMs(retry, attempt);
 };
 
 export const gmSettings = (value = {}) => {
@@ -47,7 +49,7 @@ export const resolveProvider = (settings = gmSettings()) => {
     throw new Error('gm: the provider baseUrl must be an absolute URL');
   }
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) throw new Error('gm: the provider baseUrl must use https, or http on localhost');
-  return { name: settings.providerName || 'custom', protocol, endpoint: `${base}${PROTOCOLS[protocol]}`, model: settings.model, models: settings.models, fallbacks: settings.fallbacks ?? [] };
+  return { name: settings.providerName || 'custom', protocol, endpoint: `${base}${PROTOCOLS[protocol]}`, model: settings.model, models: settings.models, fallbacks: settings.fallbacks ?? [], ...(settings.retry ? { retry: settings.retry } : {}) };
 };
 
 export const modelLabel = (provider) => `${provider.name}/${provider.model}`;
@@ -352,7 +354,8 @@ const rankedModels = async ({ provider, apiKey, transport, onEvent, signal }) =>
 const attemptModel = async ({ provider, apiKey, system, messages, tools, effort, transport, signal, onDelta, onEvent }) => {
   const body = JSON.stringify(requestBody({ provider, system, messages, tools, effort }));
   let failure = null;
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+  const retry = retryOf(provider);
+  for (let attempt = 1; attempt <= retry.attempts; attempt++) {
     await paceForBudget(provider.endpoint, onEvent, signal);
     const started = performance.now();
     onEvent({ type: 'transport.start', attempt, method: 'POST', endpoint: provider.endpoint, model: provider.model, timestamp: started });
@@ -361,14 +364,15 @@ const attemptModel = async ({ provider, apiKey, system, messages, tools, effort,
       response = await transport(provider.endpoint, { method: 'POST', headers: requestHeaders(provider, apiKey), body, signal });
     } catch (error) {
       if (signal?.aborted) throw error;
-      failure = new Error(`${redact(error?.message ?? error, apiKey)}: could not read a response from ${new URL(provider.endpoint).host}; in a browser a rejected key or an unknown model can look like this, because that host sends no CORS headers on an error. Check the API key, the model and the Base URL`);
+      failure = new Error(redact(error?.message ?? error, apiKey));
       onEvent({ type: 'transport.error', attempt, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });
-      if (attempt < MAX_ATTEMPTS) {
-        onEvent({ type: 'transport.retry', attempt, nextAttempt: attempt + 1, waitMs: attempt * RETRY_BASE_DELAY_MS, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });
-        await sleep(attempt * RETRY_BASE_DELAY_MS, signal);
+      if (attempt < retry.attempts) {
+        const waitMs = backoffMs(retry, attempt);
+        onEvent({ type: 'transport.retry', attempt, nextAttempt: attempt + 1, waitMs, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });
+        await sleep(waitMs, signal);
         continue;
       }
-      return { failure, retryable: true };
+      return { failure: outageError(provider, attempt, failure), retryable: true };
     }
     onEvent({ type: 'transport.response', attempt, status: response.status, elapsedMs: Math.round(performance.now() - started), requestId: response.headers.get('x-request-id'), generationId: null, model: provider.model, provider: provider.name, timestamp: performance.now() });
     const budget = budgetOf(response.headers);
@@ -382,13 +386,13 @@ const attemptModel = async ({ provider, apiKey, system, messages, tools, effort,
       failure.status = response.status;
       if (!isRetryableStatus(response.status) && !keyRefused(response.status, detail)) throw failure;
       if (keyRefused(response.status, detail)) return { failure, retryable: true };
-      if (attempt < MAX_ATTEMPTS) {
-        const waitMs = retryDelayMs(response, attempt);
+      if (attempt < retry.attempts) {
+        const waitMs = retryDelayMs(response, attempt, retry);
         onEvent({ type: 'transport.retry', attempt, nextAttempt: attempt + 1, waitMs, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });
         await sleep(waitMs, signal);
         continue;
       }
-      return { failure, retryable: true };
+      return { failure: response.status >= 500 ? outageError(provider, attempt, failure) : failure, retryable: true };
     }
     if (!response.body) throw new Error(`${provider.name} sent no response body`);
     const events = sseEvents(response.body, signal);
