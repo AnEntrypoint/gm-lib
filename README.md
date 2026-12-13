@@ -66,6 +66,10 @@ gm.close();
 
 A host supplies the file, shell and model transport. `createNodeHost` uses the real filesystem and `bash`; a browser host uses its own. `extraTools` adds tools, which the model reaches as `run_code` verbs under the default surface.
 
+## From an MCP client
+
+`gm mcp` serves two tools over stdio as a standard MCP server: `run_code` (a JavaScript body with the verbs in scope) and `finish` (ends the run with a witness; refused while a row is open or a changed file is unverified, and the refusal names each one). Add it to a client as a stdio server whose command is `gm` with the argument `mcp`, run from the project directory.
+
 ## Updating and uninstalling
 
 ```sh

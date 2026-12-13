@@ -9,6 +9,7 @@ import { createNodeTerminal, runNodeTui } from './terminal.js';
 import { loadNodeSettings } from './settings.js';
 import { runNodePrint } from './print.js';
 import { runGateCommand } from './gate.js';
+import { runMcpServer } from './mcp.js';
 import { createSuperagent, createSuperagentTools, runSuperagentCommand } from './superagent.js';
 
 const SURFACES = ['code', 'all'];
@@ -19,6 +20,7 @@ export const USAGE = `usage: gm [options] [prompt]
        gm -p <prompt>          run one turn, print the answer and exit
        gm sessions             list saved sessions for this directory
        gm check                show the provider, model and tools
+       gm mcp                  serve run_code and finish over stdio as a standard MCP server
        gm superagent <verb>    dispatch peers: list, start, status, resume, instruct, journal, stop, cycle, decisions, house, watch
 
 options:
@@ -71,6 +73,7 @@ const readStdin = async (stdin) => {
 
 export const main = async (argv = process.argv.slice(2), { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr, env = process.env } = {}) => {
   if (argv[0] === 'gate') return runGateCommand(argv.slice(1), { root: process.cwd(), home: homedir(), env, stdout, stderr });
+  if (argv[0] === 'mcp') return runMcpServer({ root: process.cwd(), home: homedir(), env, input: stdin, output: stdout });
   if (argv[0] === 'superagent') return runSuperagentCommand(argv.slice(1), { root: process.cwd(), home: homedir(), env, stdout, stderr });
   let options;
   try {

@@ -112,6 +112,10 @@ Usage: `inputTokens` excludes cached input, which is reported as `cacheReadToken
 - `createGmSession` offers `run_code` alone unless the host sets `surface: 'all'`. thebird's page sets it.
 - `gm-lib/browser-core` (`src/browser/core.js`) is the browser surface without the TUI; `package.json` declares `sideEffects: false`. `gm-lib/browser` is unchanged.
 
+## MCP server
+
+`gm mcp` (`src/node/mcp.js`) is the standard stdio MCP server (protocol 2024-11-05): `initialize`, `ping`, `tools/list` and `tools/call` for `run_code` and `finish`. One run lives for the server's life; a successful `finish` starts the next. Witness: `test/mcp.test.js`. Decided: this is the MCP surface; the parity witness against the gm MCP server is not run here, because that server is not connected.
+
 ## Install witness
 
 `npm install --prefix <scratch> github:AnEntrypoint/gm-lib` installed the package from `main` (one package added), and `<scratch>/node_modules/.bin/gm --version` printed `gm-lib 0.1.0`. It needs network, so the suite does not run it; `test/readme.test.js` checks the packed tarball instead.
