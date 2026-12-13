@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
@@ -10,7 +10,7 @@ const HOOK = fileURLToPath(new URL('./support/block-builtins.mjs', import.meta.u
 for (const entry of ['../src/browser/index.js', '../src/index.js']) {
   test(`${entry.slice(3)} imports with every Node built-in blocked`, async () => {
     const url = new URL(entry, import.meta.url).href;
-    const { stdout } = await run(process.execPath, ['--import', HOOK, '--input-type=module', '-e', `const m = await import(${JSON.stringify(url)}); console.log(JSON.stringify({ count: Object.keys(m).length, loaded: globalThis.__gmLoaded }))`]);
+    const { stdout } = await run(process.execPath, ['--import', pathToFileURL(HOOK).href, '--input-type=module', '-e', `const m = await import(${JSON.stringify(url)}); console.log(JSON.stringify({ count: Object.keys(m).length, loaded: globalThis.__gmLoaded }))`]);
     const { count, loaded } = JSON.parse(stdout);
     assert.ok(count > 50);
     assert.ok(loaded.length > 20);

@@ -22,8 +22,8 @@ const fromBase64 = (value) => Uint8Array.from(atob(String(value ?? '')), (char) 
 
 const kindOf = (info) => (info.isDirectory() ? 'directory' : info.isSymbolicLink?.() ? 'symlink' : info.isFile?.() === false ? 'other' : 'file');
 
-export const createFsOps = (fs, { root = WORKSPACE } = {}) => {
-  const resolve = (path) => posix.resolve(root, String(path ?? ''));
+export const createFsOps = (fs, { root = WORKSPACE, path: pathApi = posix } = {}) => {
+  const resolve = (path) => pathApi.resolve(root, String(path ?? ''));
   const { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } = fs;
   const bytesOf = (target) => {
     const data = readFileSync(target);
@@ -58,11 +58,11 @@ export const createFsOps = (fs, { root = WORKSPACE } = {}) => {
     while (cursor.startsWith(root) && cursor.length >= root.length) {
       chain.unshift(cursor);
       if (cursor === root) break;
-      cursor = posix.dirname(cursor);
+      cursor = pathApi.dirname(cursor);
     }
     for (const dir of chain) {
-      const file = posix.join(dir, '.gitignore');
-      if (existsSync(file)) lists.push(parseIgnoreList(lenient.decode(bytesOf(file)), posix.relative(root, dir)));
+      const file = pathApi.join(dir, '.gitignore');
+      if (existsSync(file)) lists.push(parseIgnoreList(lenient.decode(bytesOf(file)), pathApi.relative(root, dir)));
     }
     return lists;
   };
@@ -80,21 +80,21 @@ export const createFsOps = (fs, { root = WORKSPACE } = {}) => {
       for (const entry of entries) {
         if (capReached) return;
         if (skipped.has(entry.name)) continue;
-        const full = posix.join(dir, entry.name);
-        const rel = posix.relative(ignoreRoot, full);
+        const full = pathApi.join(dir, entry.name);
+        const rel = pathApi.relative(ignoreRoot, full);
         const isDir = entry.isDirectory();
         if (isDir && !keepHidden && entry.name.length > 1 && entry.name.startsWith('.')) continue;
         if (!includeIgnored && ignoreDecision(lists, rel, isDir)) continue;
         if (isDir) {
-          if (includeDirs) dirs.push(posix.relative(target, full));
-          const own = posix.join(full, '.gitignore');
+          if (includeDirs) dirs.push(pathApi.relative(target, full));
+          const own = pathApi.join(full, '.gitignore');
           visit(full, !includeIgnored && existsSync(own) ? [...lists, parseIgnoreList(lenient.decode(bytesOf(own)), rel)] : lists);
         } else {
           if (files.length >= CANDIDATE_CAP) {
             capReached = true;
             return;
           }
-          files.push(posix.relative(target, full));
+          files.push(pathApi.relative(target, full));
         }
       }
     };
@@ -108,10 +108,10 @@ export const createFsOps = (fs, { root = WORKSPACE } = {}) => {
     if (info.isDirectory()) {
       if (!recursive) throw new Error('EISDIR: is a directory; pass recursive to copy it');
       mkdirSync(to, { recursive: true });
-      for (const name of readdirSync(from)) copyTree(posix.join(from, name), posix.join(to, name), true);
+      for (const name of readdirSync(from)) copyTree(pathApi.join(from, name), pathApi.join(to, name), true);
       return;
     }
-    mkdirSync(posix.dirname(to), { recursive: true });
+    mkdirSync(pathApi.dirname(to), { recursive: true });
     writeFileSync(to, bytesOf(from));
   };
 
@@ -135,7 +135,7 @@ export const createFsOps = (fs, { root = WORKSPACE } = {}) => {
       return { path: target, base64: toBase64(bytesOf(target)) };
     }
     if (op === 'write') {
-      mkdirSync(posix.dirname(target), { recursive: true });
+      mkdirSync(pathApi.dirname(target), { recursive: true });
       const info = statSync(target, { throwIfNoEntry: false });
       const created = !info;
       if (info?.isDirectory()) throw new Error(`EISDIR: ${target} is a directory`);
@@ -169,7 +169,7 @@ export const createFsOps = (fs, { root = WORKSPACE } = {}) => {
     if (op === 'list') {
       const info = statSync(target, { throwIfNoEntry: false });
       if (!info) throw missing(target);
-      if (!info.isDirectory()) return { path: target, entries: [posix.basename(target)], kinds: ['file'], total: 1 };
+      if (!info.isDirectory()) return { path: target, entries: [pathApi.basename(target)], kinds: ['file'], total: 1 };
       const found = readdirSync(target, { withFileTypes: true }).map((entry) => ({ name: entry.name, kind: entry.isDirectory() ? 'directory' : 'file' }));
       found.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
       const slice = found.slice(offset ?? 0, limit === undefined ? undefined : (offset ?? 0) + limit);
@@ -178,7 +178,7 @@ export const createFsOps = (fs, { root = WORKSPACE } = {}) => {
     if (op === 'walk') {
       const info = statSync(target, { throwIfNoEntry: false });
       if (!info) throw missing(target);
-      if (!info.isDirectory()) return { path: target, directory: false, files: [posix.basename(target)], dirs: [], base: posix.dirname(target), size: info.size, mtimeMs: info.mtimeMs };
+      if (!info.isDirectory()) return { path: target, directory: false, files: [pathApi.basename(target)], dirs: [], base: pathApi.dirname(target), size: info.size, mtimeMs: info.mtimeMs };
       return { path: target, directory: true, base: target, ...walkOp(target, { includeIgnored: includeIgnored === true, includeHidden: includeHidden === true, includeDirs: includeDirs === true }) };
     }
     if (op === 'stat') {

@@ -1,6 +1,7 @@
 import * as nodeFs from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { availableParallelism, homedir, platform, release, tmpdir } from 'node:os';
+import * as nodePath from 'node:path';
 import { join, resolve } from 'node:path';
 import { createFsOps } from '../core/fs-ops.js';
 import { createNodeRunCode } from './run-code.js';
@@ -115,7 +116,7 @@ export const createNodeHost = ({ root = process.cwd(), home = homedir(), shell =
     environmentPrompt: environmentPrompt ?? nodeEnvironmentPrompt(workspace),
     runtime,
     version,
-    fsOp: createFsOps(nodeFs, { root: workspace }),
+    fsOp: createFsOps(nodeFs, { root: workspace, path: nodePath }),
     bash,
     cancelBash,
     stopOrphans,

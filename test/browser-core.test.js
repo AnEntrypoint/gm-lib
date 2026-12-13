@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -20,7 +20,7 @@ const reach = (entry) => {
       if (existsSync(next)) queue.push(next);
     }
   }
-  return [...seen].map((file) => file.slice(ROOT.length));
+  return [...seen].map((file) => relative(ROOT, file).split(sep).join('/'));
 };
 
 test('the browser core entry reaches no TUI module', () => {
