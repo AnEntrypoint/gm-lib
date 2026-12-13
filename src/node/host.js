@@ -5,6 +5,7 @@ import * as nodePath from 'node:path';
 import { delimiter, join, resolve } from 'node:path';
 import { createFsOps } from '../core/fs-ops.js';
 import { createNodeRunCode } from './run-code.js';
+import { killTree as killProcessTree } from './process-tree.js';
 
 const EXIT_GRACE_MS = 200;
 
@@ -49,7 +50,7 @@ export const nodeEnvironmentPrompt = (root) => [
 
 const killTree = (child, signal = 'SIGTERM') => {
   try {
-    process.kill(-child.pid, signal);
+    killProcessTree(child.pid, signal);
   } catch {
     child.kill(signal);
   }
