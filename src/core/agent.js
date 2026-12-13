@@ -27,6 +27,8 @@ const providerOptions = (settings, model) => ({
   provider: { name: settings.providerName || 'custom', baseUrl: settings.baseUrl, protocol: settings.protocol, models: settings.models, fallbacks: settings.fallbacks ?? [] },
 });
 
+const contextTokensOf = (usage) => (usage?.inputTokens === undefined ? undefined : usage.inputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0));
+
 const userIndexes = (messages) => messages.flatMap((message, at) => (message.role === 'user' ? [at] : []));
 
 const superagentToolsOf = (host) => {
@@ -145,7 +147,7 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
         usage.turns += 1;
         usage.inputTokens += result.usage?.inputTokens ?? 0;
         usage.outputTokens += result.usage?.outputTokens ?? 0;
-        usage.lastInputTokens = result.usage?.inputTokens ?? usage.lastInputTokens;
+        usage.lastInputTokens = contextTokensOf(result.usage) ?? usage.lastInputTokens;
         const end = { type: 'turn_end', stopReason: result.stopReason, usage: result.usage };
         onEvent(end);
         yield end;

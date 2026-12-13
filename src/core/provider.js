@@ -88,6 +88,10 @@ const argumentsOf = (text) => {
   }
 };
 
+const chatContent = (content) => (typeof content === 'string' ? content : content.map((block) => (block.type === 'image' ? { type: 'image_url', image_url: { url: `data:${block.mediaType};base64,${block.data}` } } : { type: 'text', text: block.text })));
+
+const anthropicContent = (content) => (typeof content === 'string' ? content : content.map((block) => (block.type === 'image' ? { type: 'image', source: { type: 'base64', media_type: block.mediaType, data: block.data } } : { type: 'text', text: block.text })));
+
 const chatMessages = (system, messages) => {
   const out = system ? [{ role: 'system', content: system }] : [];
   for (const message of messages) {
@@ -97,9 +101,10 @@ const chatMessages = (system, messages) => {
       out.push({
         role: 'assistant',
         content: message.text || null,
+        ...(message.reasoning ? { reasoning_content: message.reasoning } : {}),
         ...(calls.length ? { tool_calls: calls.map((call) => ({ id: portableId(call.id), type: 'function', function: { name: call.name, arguments: JSON.stringify(call.input ?? {}) } })) } : {}),
       });
-    } else out.push({ role: 'tool', tool_call_id: portableId(message.id), content: message.content });
+    } else out.push({ role: 'tool', tool_call_id: portableId(message.id), content: chatContent(message.content) });
   }
   return out;
 };
@@ -116,7 +121,7 @@ const anthropicMessages = (messages) => {
     else if (message.role === 'assistant') {
       if (message.text) push('assistant', { type: 'text', text: message.text });
       for (const call of message.toolCalls ?? []) push('assistant', { type: 'tool_use', id: portableId(call.id), name: call.name, input: call.input ?? {} });
-    } else push('user', { type: 'tool_result', tool_use_id: portableId(message.id), content: message.content, ...(message.isError ? { is_error: true } : {}) });
+    } else push('user', { type: 'tool_result', tool_use_id: portableId(message.id), content: anthropicContent(message.content), ...(message.isError ? { is_error: true } : {}) });
   }
   return out;
 };
@@ -170,16 +175,23 @@ async function* sseEvents(body, signal) {
 
 const FINISH = { stop: 'end_turn', tool_calls: 'end_turn', function_call: 'end_turn', length: 'max_output_tokens', content_filter: 'refused', end_turn: 'end_turn', tool_use: 'end_turn', max_tokens: 'max_output_tokens', refusal: 'refused', stop_sequence: 'end_turn' };
 
-const usageOf = (raw) => (raw ? {
-  inputTokens: raw.prompt_tokens ?? raw.input_tokens,
-  outputTokens: raw.completion_tokens ?? raw.output_tokens,
-  cacheReadTokens: raw.prompt_tokens_details?.cached_tokens ?? raw.cache_read_input_tokens,
-  cacheWriteTokens: raw.cache_creation_input_tokens,
-  reasoningTokens: raw.completion_tokens_details?.reasoning_tokens,
-} : {});
+const usageOf = (raw) => {
+  if (!raw) return {};
+  const openai = raw.prompt_tokens !== undefined;
+  const cacheReadTokens = raw.prompt_tokens_details?.cached_tokens ?? raw.cache_read_input_tokens;
+  const prompt = openai ? raw.prompt_tokens : raw.input_tokens;
+  const usage = {
+    inputTokens: prompt === undefined ? undefined : openai ? prompt - (cacheReadTokens ?? 0) : prompt,
+    outputTokens: raw.completion_tokens ?? raw.output_tokens,
+    cacheReadTokens,
+    cacheWriteTokens: raw.cache_creation_input_tokens,
+    reasoningTokens: raw.completion_tokens_details?.reasoning_tokens,
+  };
+  return Object.fromEntries(Object.entries(usage).filter(([, value]) => value !== undefined));
+};
 
 const readChat = async (events, onDelta) => {
-  const out = { text: '', toolCalls: [], finishReason: null, usage: {} };
+  const out = { text: '', reasoning: '', toolCalls: [], finishReason: null, usage: {} };
   const partial = [];
   for await (const data of events) {
     if (data === '[DONE]') break;
@@ -195,7 +207,10 @@ const readChat = async (events, onDelta) => {
     if (!choice) continue;
     const delta = choice.delta ?? {};
     const reasoning = delta.reasoning_content ?? delta.reasoning;
-    if (typeof reasoning === 'string' && reasoning) onDelta({ type: 'reasoning_delta', delta: reasoning });
+    if (typeof reasoning === 'string' && reasoning) {
+      out.reasoning += reasoning;
+      onDelta({ type: 'reasoning_delta', delta: reasoning });
+    }
     if (typeof delta.content === 'string' && delta.content) {
       out.text += delta.content;
       onDelta({ type: 'text_delta', delta: delta.content });
@@ -206,7 +221,7 @@ const readChat = async (events, onDelta) => {
       if (call.function?.name) slot.name += call.function.name;
       if (call.function?.arguments) {
         slot.arguments += call.function.arguments;
-        onDelta({ type: 'tool_args_delta', index: call.index ?? 0, name: slot.name, delta: call.function.arguments });
+        onDelta({ type: 'tool_args_delta', id: slot.id || null, index: call.index ?? 0, name: slot.name, delta: call.function.arguments });
       }
     }
     if (choice.finish_reason) out.finishReason = choice.finish_reason;
@@ -236,7 +251,7 @@ const readMessages = async (events, onDelta) => {
       } else if (delta.type === 'thinking_delta') onDelta({ type: 'reasoning_delta', delta: delta.thinking });
       else if (delta.type === 'input_json_delta' && blocks[event.index]) {
         blocks[event.index].json += delta.partial_json;
-        onDelta({ type: 'tool_args_delta', index: event.index, name: blocks[event.index].name, delta: delta.partial_json });
+        onDelta({ type: 'tool_args_delta', id: blocks[event.index].id ?? null, index: event.index, name: blocks[event.index].name, delta: delta.partial_json });
       }
     } else if (event.type === 'message_delta') {
       if (event.delta?.stop_reason) out.finishReason = event.delta.stop_reason;
@@ -315,8 +330,14 @@ const rankedModels = async ({ provider, apiKey, transport, onEvent, signal }) =>
   const keyResponse = await transport(base + '/key', { method: 'GET', headers, signal }).catch(() => null);
   const info = keyResponse?.ok ? (await keyResponse.json().catch(() => ({}))).data : null;
   const paid = keyCanPay(info);
-  const response = await transport(base + '/models', { method: 'GET', headers, signal });
-  if (!response.ok) throw new Error(`${provider.name} answered HTTP ${response.status} for the model list`);
+  const response = await transport(base + '/models', { method: 'GET', headers, signal }).catch(() => null);
+  if (!response?.ok) {
+    if (provider.fallbacks?.length) {
+      onEvent({ type: 'model.selected', model: provider.fallbacks[0], reason: `${provider.name} lists no models; using the configured fallbacks`, timestamp: performance.now() });
+      return provider.fallbacks;
+    }
+    throw new Error(`${provider.name} answered HTTP ${response?.status ?? 'nothing'} for the model list; set a model`);
+  }
   const models = ((await response.json()).data ?? []).filter((model) => typeof model.id === 'string');
   if (models.length === 0) throw new Error(`${provider.name} lists no models: set a model`);
   const pool = callable(models, paid);

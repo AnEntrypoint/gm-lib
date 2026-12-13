@@ -37,6 +37,7 @@ const validateTools = (tools) => {
 };
 
 const resultText = (value) => {
+  if (value?.type === 'gm.tool-content') return value.blocks.map((block) => (block.type === 'text' ? { type: 'text', text: escapeCarried(block.text) } : block));
   let text;
   if (typeof value === 'string') text = value;
   else if (value?.type === 'gm.tool-result') text = String(value.text ?? '');
@@ -160,7 +161,7 @@ export const createGmEngine = (options = {}) => {
           onEvent,
         });
         addUsage(usage, reply.usage);
-        messages.push({ role: 'assistant', text: reply.text, toolCalls: reply.toolCalls });
+        messages.push({ role: 'assistant', text: reply.text, toolCalls: reply.toolCalls, ...(reply.reasoning ? { reasoning: reply.reasoning } : {}) });
         if (reply.toolCalls.length === 0) {
           stopReason = reply.stopReason;
           if (turn.steers.length === 0) {
@@ -212,7 +213,7 @@ export const createGmEngine = (options = {}) => {
       }
       if (isError && content === '') content = `Tool ${call.name} failed without a message`;
       outcomes[index] = { id: call.id, name: call.name, content, isError };
-      turn.queue.push({ type: 'tool_end', id: call.id, name: call.name, content, isError });
+      turn.queue.push({ type: 'tool_end', id: call.id, name: call.name, content: typeof content === 'string' ? content : content.map((block) => (block.type === 'text' ? block.text : '[image]')).join('\n'), isError });
     };
     let batch = [];
     const flush = async () => {
