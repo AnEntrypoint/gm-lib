@@ -113,6 +113,10 @@ Usage: `inputTokens` excludes cached input, which is reported as `cacheReadToken
 
 `src/core/schedule.js`: the schedule verbs are a layer over the bus, so a scheduled follow-up is an interval or event subscription with a prompt action. `schedule_add({ every: '10m', prompt })` fires on an interval (`30s`, `10m`, `2h`; at least one second); `schedule_add({ event: { type, match }, prompt })` fires on each `session.schedule.emit({ type, value })` whose value contains `match`. `schedule_list()` and `schedule_remove({ id })` manage the jobs. A due job runs as a new turn, or steers the running one, wrapped in `<scheduled-follow-up job reason>`. A one-second timer, unref'd and cleared on close, runs due jobs; `session.schedule.tick(time)` runs them on demand. Witness: `test/schedule.test.js`.
 
+## Older sessions
+
+A session file is `{ version: 1, id, model, title?, updatedAt, messages }` under the host's session folder. The thebird copy of gm (`web/gm-session.js` before the extraction, commit 161894d^ in thebird-almostnode) wrote the same shape, so its files load unchanged: `test/fixtures/old-thebird-session.json` was written by that code (its engine, agent and node host run from the git history against a scripted provider) and `test/old-sessions.test.js` lists, resumes, continues and rewinds it. Finish refusals were saved as plain user messages before the engine marked them `refusal: true`; `isTurnStart` (`src/core/session.js`) also treats a user message that starts with `Finish is refused: ` as a refusal, so rewind and the session list count turns the same for old and new files.
+
 ## Claim verification
 
 `verifyClaim({ claim, checkers, refuteAt, minValid, check })` in `src/core/verify.js` runs the checkers (`check({ claim, index })` returns `refuted` or `holds`; a throw casts no vote). Two refutations kill the claim; fewer than two valid votes leave it unverified; otherwise it is verified. The run_code verb `verify_claim({ claim, checkers })` runs the checkers as explore subagents at once (`CHECKER <n>` in each prompt; a checker that errors casts no vote), then applies `verifyClaim`. The library function takes any `check` the host supplies.

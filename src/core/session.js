@@ -15,6 +15,10 @@ export const validateSessionId = (id) => {
   return text;
 };
 
+const LEGACY_REFUSAL = /^Finish is refused: /;
+
+export const isTurnStart = (message) => message?.role === 'user' && message.refusal !== true && !(typeof message.content === 'string' && LEGACY_REFUSAL.test(message.content));
+
 const jsonOf = (value) => JSON.stringify(value);
 
 export const sessionDirOf = (host = {}) => host.sessionDir ?? `${host.workspace ?? '/workspace'}/.gm/sessions`;
@@ -44,7 +48,7 @@ export const createSessionStore = (host, dir = sessionDirOf(host)) => {
           const record = await this.load(id);
           const first = record.messages.find((message) => message.role === 'user');
           const text = typeof first?.content === 'string' ? first.content : first?.content?.find((part) => part.type === 'text')?.text ?? '';
-          records.push({ id, updatedAt: record.updatedAt, model: record.model, turns: record.messages.filter((message) => message.role === 'user').length, title: record.title ?? text.replace(/\s+/g, ' ').slice(0, 60) });
+          records.push({ id, updatedAt: record.updatedAt, model: record.model, turns: record.messages.filter(isTurnStart).length, title: record.title ?? text.replace(/\s+/g, ' ').slice(0, 60) });
         } catch {}
       }
       return records.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)) || (a.id < b.id ? 1 : -1));

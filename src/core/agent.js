@@ -10,7 +10,7 @@ import { ORCHESTRATE_RULES } from './orchestrate.js';
 import { createRunCodeTool } from './run-code.js';
 import { PROFILES, createAgentTool, visibleTools } from './subagent.js';
 import { createInstructionContext } from './instructions.js';
-import { createSessionStore, validateSessionId } from './session.js';
+import { createSessionStore, isTurnStart, validateSessionId } from './session.js';
 import { createPermissions } from './permissions.js';
 import { createUndo } from './undo.js';
 import { messagesToMarkdown } from './export.js';
@@ -32,7 +32,7 @@ const providerOptions = (settings, model) => ({
 
 const contextTokensOf = (usage) => (usage?.inputTokens === undefined ? undefined : usage.inputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0));
 
-const userIndexes = (messages) => messages.flatMap((message, at) => (message.role === 'user' && message.refusal !== true ? [at] : []));
+const userIndexes = (messages) => messages.flatMap((message, at) => (isTurnStart(message) ? [at] : []));
 
 const superagentToolsOf = (host) => {
   if (typeof host?.superagentTools !== 'function') throw new Error('scope superagent needs a host that offers superagent tools');
