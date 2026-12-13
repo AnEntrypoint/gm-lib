@@ -1,32 +1,59 @@
 # gm-lib
 
-The gm coding agent as a library, and `gm`, a terminal CLI for Node 22 or newer.
+gm is a coding agent for your terminal: it reads and edits files, runs shell commands and answers in one turn or in a full-screen session, with any OpenAI-compatible or Anthropic model. gm-lib is the library behind it, so the same agent runs inside your own Node code.
 
-gm-lib is the agent from [thebird](https://github.com/AnEntrypoint/thebird) without the browser page around it. It contains the provider client (OpenAI-compatible chat completions and Anthropic messages, both streamed), sessions, the tool loop, permissions, AGENTS.md instructions, subagents, undo and rewind, and the terminal TUI. File access, the shell, `fetch` and terminal I/O come from a host adapter. The package ships a Node adapter and the browser adapter that thebird uses.
+## Install
 
-## CLI
+Node 22 or newer. Linux, macOS and Windows use the same command:
 
 ```sh
 npm install -g github:AnEntrypoint/gm-lib
-export OPENROUTER_API_KEY=...        # or: gm --env-file path/to/.env
-gm                                   # interactive TUI in the current directory
-gm -p "summarize this repo"          # one turn, print the answer, exit
-gm -c                                # continue the latest session here
-gm check                             # provider, model, workspace and tools
+gm --version
 ```
 
-| Setting | Flag | Environment | Default |
-| --- | --- | --- | --- |
-| API key | `--env-file` | `OPENROUTER_API_KEY`, `OPENROUTER_KEY`, `GM_API_KEY` | none |
-| Model | `-m` | `GM_MODEL` | `auto`: the strongest model the key can call |
-| Base URL | `--base-url` | `GM_BASE_URL` | `https://openrouter.ai/api/v1` |
-| Protocol | | `GM_PROTOCOL` | `openai-chat-completions` |
-| Permission mode | `--permission-mode` | | `yolo` (`auto` and `ask` ask before shell or writes) |
-| Tool surface | `--surface` | `surface` (host) | `code`: `run_code` is the only tool offered and every other tool is a verb; `all`: every tool is offered at top level |
+`gm --version` prints `gm-lib` and the version. On Windows, run the command in PowerShell or cmd after installing Node from nodejs.org.
 
-Sessions are saved under `~/.gm/projects/<directory>/sessions`. gm never prints the key.
+## First run
 
-## Library
+```sh
+export OPENROUTER_API_KEY=...        # or keep it in a .env file and pass --env-file
+gm check                             # provider, model, key state and the tools offered
+```
+
+With a key set, these start a session and a one-turn answer:
+
+```console
+$ gm                                 # full-screen session in the current directory
+$ gm -p "summarize this directory"   # one turn: print the answer and exit
+```
+
+gm works in any directory. A directory with no git repository is fine: the runtime facts say `git_worktree: unavailable` and no run fails. The key is read from the environment or the file you pass, and gm never prints it.
+
+## Choosing a model
+
+`auto` is the default. It lists the models the key can call and uses the strongest one that offers tools. A key with no credit gets free models only. Set a model with `-m` or `GM_MODEL`, for example `-m vendor/model-name`. Model ids that end in `:free` on OpenRouter cost nothing. Set `GM_FALLBACK_MODELS` to a comma-separated list to try the next model when one is refused.
+
+## How a session works
+
+- By default the model is offered one tool, `run_code`. Every other tool is a verb inside it: `await gm.read_file({ path: 'src/index.js' })`, `await gm.Bash({ command: 'npm test' })`. `--surface all` offers each tool at top level instead.
+- The permission mode decides what asks first: `yolo` (default) runs everything, `auto` asks before shell and code, `ask` also asks before writes.
+- Each turn is saved. `gm -c` continues the latest session in this directory, `gm -r <id>` continues a named one, `gm sessions` lists them. Sessions are kept under `~/.gm/projects/`.
+- Subagents (`Agent`) take a coder, explore or plan profile, and report back to the main session.
+
+## What every run does on its own
+
+- **Rows.** A turn cannot finish while a row it opened is still open. `gm.row_add({ text })` opens one and `gm.row_done({ id })` closes it; the refusal names each open row.
+- **Test area.** `gm.tdd_begin`, `gm.tdd_add({ name, body, keep })`, `gm.tdd_run` and `gm.tdd_clean` work in `work/ephemeral/<run>/`, which is added to `.gitignore`. A turn cannot finish while an unmarked file is left there, and the refusal names it.
+- **Run log.** Every turn appends its events to a JSON-lines file under `~/.gm/projects/<dir>/sessions/runs/`: the task, rows, refusals, quarantined items, cleanup and the final answer, which is the turn's witness.
+- **Quarantine.** A failed argument or a failed batch item is recorded by name, and the other items still complete.
+- **Housekeeping.** An empty test area is removed after each step, and the removal is logged.
+
+## Gate and dispatch
+
+- `gm gate run <label> -- <command>` runs a command as a ticket. The label starts with the project's folder name. A label that already passed on the same tree prints `CACHED` and runs nothing. `--detach`, `gm gate wait`, `gm gate stop`, `gm gate list` and `gm gate history` manage detached tickets, and `GM_GATE_SLOTS` bounds how many run at once.
+- `gm superagent` dispatches peer folders, each with its own saved session: `start`, `instruct`, `status`, `journal`, `stop`, `cycle`, `watch`, `house`. A peer whose saved session is missing is refused, never restarted fresh. `gm --scope superagent` gives the root agent only those tools.
+
+## Using it from Node
 
 ```js
 import { createGm } from 'gm-lib';
@@ -37,32 +64,29 @@ console.log(await gm.run('list the TODOs in src'));
 gm.close();
 ```
 
-A host is a plain object. Only `fsOp` and `bash` are needed for the tools to work:
+A host supplies the file, shell and model transport. `createNodeHost` uses the real filesystem and `bash`; a browser host uses its own. `extraTools` adds tools, which the model reaches as `run_code` verbs under the default surface.
 
-| Field | Meaning |
-| --- | --- |
-| `fsOp(payload)` | file operations; `createFsOps(fs, { root })` builds one from any `node:fs`-shaped object |
-| `bash(command)` -> `{ output, exitCode }`, `cancelBash()` | the shell |
-| `fetch` | the transport for model requests (default `globalThis.fetch`) |
-| `ask(question)` | answers permission prompts and `AskUserQuestion` |
-| `workspace`, `home`, `sessionDir` | where the agent works, reads global rules, and saves sessions |
-| `environmentPrompt`, `runtime`, `bashDescription` | what the model is told about the host |
-| `runCode(payload, dispatch, signal)` | optional runner for `run_code` bodies |
-| `extraTools` | more tools, or `(host) => tools`; `gatedIn: ['ask']` and `readOnly: true` set how they are gated and shared |
-| `localState()`, `journal(entry)`, `processInfo()`, `version` | optional |
+## Updating and uninstalling
 
-`runGmTui(term, options, host)` draws the TUI on anything with `cols`, `rows` and `write`, and takes keys through `feedGmTui(data)`. `gm-lib/node` wires it to `process.stdin` and `process.stdout`; `gm-lib/browser` wires the page (xterm) host, settings from `window.THEBIRD_GM`, and the thebird prompts.
+```sh
+npm install -g github:AnEntrypoint/gm-lib   # update: run the install again
+npm uninstall -g gm-lib                     # uninstall
+rm -rf ~/.gm                                # also remove saved sessions, runs, gate and superagent state
+```
 
-## Entry points
+## Troubleshooting
 
-- `gm-lib`: the portable core and TUI; imports no Node built-ins.
-- `gm-lib/node`: `createNodeHost`, `loadNodeSettings`, `runNodeTui`, `runNodePrint`, `main`.
-- `gm-lib/browser`: `createBrowserHost`, `createPageAsk`, `handleGmRequest`, `pageSettings`, `runPageTui` and the thebird prompts; imports no Node built-ins.
+- `gm: no prompt given`: pass the prompt after `-p`, or pipe it on stdin.
+- `answered HTTP 401` or `answered HTTP 403` without a limit message: the key is wrong or lacks access. `gm check` shows whether a key is set; it never prints it.
+- `Key limit exceeded`: the key has no credit for that model. gm moves to the next fallback model, or to a free model under `auto`.
+- `answered HTTP 429`: the provider is rate limiting. gm waits and retries the same model a bounded number of times.
+- `saved session <id> not found; refusing a fresh start`: the session file was removed. Start a new session with `--session <id>` or continue another with `-r`.
+- `gm gate: label must start with <folder>-`: rename the label to start with the project folder's name.
 
 ## Development
 
 ```sh
-npm test                                         # node --test with a scripted fake provider
-npm run check                                    # syntax, no comments, portable imports
-node scripts/witness-live.mjs path/to/.env       # live gm -p and TUI run against OpenRouter
+npm test                                   # node --test: scripted provider, CLI, gate, superagent, run ledger
+npm run check                              # syntax, no comments, portable imports
+node scripts/witness-live.mjs path/to/.env # live run against OpenRouter
 ```
