@@ -73,6 +73,10 @@ A turn is a run (`src/core/run.js`). It opens with `begin` (which locks a hash o
 - Audit discipline: `host.auditor = true` adds `AUDITOR_PROMPT` to the system prompt. It is off by default because the default agent is a general coding agent.
 - Process lesson: `node --test` sets `NODE_TEST_CONTEXT` for its children, and a nested `node --test` then prints no TAP. The test area runs with `env -u NODE_TEST_CONTEXT`.
 
+## Gate
+
+`gm gate run <label> [--tree T] [--force] [--detach] -- <command>` runs a ticket in the workspace. A label starts with the project name and a dash, and a label that already passed on its tree prints `CACHED` and runs nothing (`--force` reruns). Every ticket ends with a `<PART>_DONE <exit code>` line. `GM_GATE_SLOTS` (default 1) bounds the tickets that run at once; a waiting ticket holds no slot. `--detach` returns the ticket id; `gm gate wait <id> [--timeout ms]` exits 124 when the wait times out (not success), `gm gate stop <id>` kills the ticket's process group and records it cancelled, and `gm gate list` and `gm gate history [n]` read `~/.gm/gate`. A failed ticket is never recorded as passed. The tree defaults to the short git HEAD, or `untracked` outside a repository.
+
 ## Rules
 
 - No comments in code; explanations go here.

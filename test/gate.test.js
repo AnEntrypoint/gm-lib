@@ -1,0 +1,90 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const run = promisify(execFile);
+const BIN = fileURLToPath(new URL('../bin/gm.js', import.meta.url));
+
+const setup = (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gm-lib-gate-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const root = join(dir, 'proj');
+  mkdirSync(root);
+  return { root, env: { PATH: process.env.PATH, HOME: join(dir, 'home'), GM_GATE_SLOTS: '1' } };
+};
+
+const gate = (root, env, args) => run(process.execPath, [BIN, 'gate', ...args], { cwd: root, env }).then(
+  (result) => ({ code: 0, stdout: result.stdout, stderr: result.stderr }),
+  (error) => ({ code: error.code, stdout: error.stdout, stderr: error.stderr }),
+);
+
+test('a foreground ticket runs once and prints its DONE line; the same tree is CACHED until forced', async (t) => {
+  const { root, env } = setup(t);
+  const first = await gate(root, env, ['run', 'proj-unit', '--tree', 'v1', '--', 'echo ran >> runs.txt']);
+  assert.equal(first.code, 0);
+  assert.equal(first.stdout.trim().split('\n').at(-1), 'PROJ_UNIT_DONE 0');
+  const second = await gate(root, env, ['run', 'proj-unit', '--tree', 'v1', '--', 'echo ran >> runs.txt']);
+  assert.equal(second.code, 0);
+  assert.equal(second.stdout, 'CACHED proj-unit on v1\nPROJ_UNIT_DONE 0\n');
+  const forced = await gate(root, env, ['run', 'proj-unit', '--tree', 'v1', '--force', '--', 'echo ran >> runs.txt']);
+  assert.equal(forced.code, 0);
+  assert.equal(readFileSync(join(root, 'runs.txt'), 'utf8'), 'ran\nran\n');
+});
+
+test('a label must start with the project name, and a failing ticket is never recorded as passed', async (t) => {
+  const { root, env } = setup(t);
+  const wrong = await gate(root, env, ['run', 'other-unit', '--tree', 'v1', '--', 'true']);
+  assert.equal(wrong.code, 2);
+  assert.match(wrong.stderr, /label must start with proj-/);
+  const failing = await gate(root, env, ['run', 'proj-lint', '--tree', 'v1', '--', 'exit 3']);
+  assert.equal(failing.code, 3);
+  assert.match(failing.stdout, /PROJ_LINT_DONE 3\n$/);
+  const again = await gate(root, env, ['run', 'proj-lint', '--tree', 'v1', '--', 'exit 3']);
+  assert.equal(again.code, 3);
+  assert.doesNotMatch(again.stdout, /CACHED/);
+});
+
+test('detached tickets queue on one slot in order, and a wait that times out is not success', async (t) => {
+  const { root, env } = setup(t);
+  const a = (await gate(root, env, ['run', 'proj-a', '--tree', 'v1', '--detach', '--', 'sleep 0.6; echo A >> order.txt'])).stdout.trim();
+  const b = (await gate(root, env, ['run', 'proj-b', '--tree', 'v1', '--detach', '--', 'echo B >> order.txt'])).stdout.trim();
+  const early = await gate(root, env, ['wait', a, '--timeout', '0']);
+  assert.equal(early.code, 124);
+  assert.match(early.stdout, /still/);
+  const doneA = await gate(root, env, ['wait', a, '--timeout', '20000']);
+  const doneB = await gate(root, env, ['wait', b, '--timeout', '20000']);
+  assert.equal(doneA.code, 0);
+  assert.equal(doneB.code, 0);
+  assert.equal(readFileSync(join(root, 'order.txt'), 'utf8'), 'A\nB\n');
+});
+
+test('stop ends a running ticket as cancelled and frees its slot for the next one', async (t) => {
+  const { root, env } = setup(t);
+  const long = (await gate(root, env, ['run', 'proj-long', '--tree', 'v1', '--detach', '--', 'sleep 30'])).stdout.trim();
+  let stopped = 1;
+  for (let attempt = 0; attempt < 50 && stopped !== 0; attempt++) {
+    stopped = (await gate(root, env, ['stop', long])).code;
+    if (stopped !== 0) await new Promise((done) => setTimeout(done, 100));
+  }
+  assert.equal(stopped, 0);
+  const ended = await gate(root, env, ['wait', long, '--timeout', '20000']);
+  assert.match(ended.stdout, /cancelled/);
+  assert.notEqual(ended.code, 0);
+  const next = await gate(root, env, ['run', 'proj-next', '--tree', 'v1', '--', 'echo free']);
+  assert.equal(next.code, 0);
+  assert.equal(next.stdout, 'free\nPROJ_NEXT_DONE 0\n');
+});
+
+test('list and history show each ticket with its tree and status', async (t) => {
+  const { root, env } = setup(t);
+  await gate(root, env, ['run', 'proj-hist', '--tree', 'v9', '--', 'true']);
+  const listed = await gate(root, env, ['list']);
+  assert.match(listed.stdout, /proj-hist-\S+ passed v9 0/);
+  const history = await gate(root, env, ['history', '5']);
+  assert.match(history.stdout, /^proj-hist v9 passed 0 /);
+});

@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { createSessionStore } from '../core/session.js';
 import { createGmSession } from '../core/agent.js';
 import { modelLabel, resolveProvider } from '../core/provider.js';
@@ -7,6 +8,7 @@ import { createNodeHost } from './host.js';
 import { createNodeTerminal, runNodeTui } from './terminal.js';
 import { loadNodeSettings } from './settings.js';
 import { runNodePrint } from './print.js';
+import { runGateCommand } from './gate.js';
 
 const SURFACES = ['code', 'all'];
 
@@ -64,6 +66,7 @@ const readStdin = async (stdin) => {
 };
 
 export const main = async (argv = process.argv.slice(2), { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr, env = process.env } = {}) => {
+  if (argv[0] === 'gate') return runGateCommand(argv.slice(1), { root: process.cwd(), home: homedir(), env, stdout, stderr });
   let options;
   try {
     options = parseArgs(argv);
