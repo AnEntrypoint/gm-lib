@@ -122,7 +122,7 @@ Usage: `inputTokens` excludes cached input, which is reported as `cacheReadToken
 - `fs_read` returns the bare base64 string, not `{ base64 }`. This is the reply-shape rule (a verb returns its value alone), and consumers read the string.
 - A wrong argument type returns `{ ok: false, code: 'EINVAL', error: 'field "x" must be a string' }` as the verb's value. That is the schema check; the body continues.
 - `createGmSession` offers `run_code` alone unless the host sets `surface: 'all'`. thebird's page sets it.
-- `gm-lib/browser-core` (`src/browser/core.js`) is the browser surface without the TUI; `package.json` declares `sideEffects: false`. `gm-lib/browser` is unchanged.
+- `gm-lib/browser-core` (`src/browser/core.js`) is the browser surface without the TUI. `package.json` declares `sideEffects: ["./src/node/run-code.js"]`: that Node-only module registers `globalThis.__gmLibRuns` when imported; every other module's top level only builds values local to itself (`test/side-effects.test.js` parses `src` and fails when the list and the code disagree). Measured with esbuild 0.28.2 (`--bundle --minify --platform=browser --format=esm`, whole entry): `src/browser/core.js` 167340 bytes, `src/browser/index.js` 362671, `src/index.js` 353148. A consumer that imports only `createGmSession` bundles 149076 bytes from either browser entry (215712 from `browser/index.js` with `sideEffects` removed), so core-only is the entry for a bundle that must not carry the TUI when the bundler cannot tree-shake. `gm-lib/browser` is unchanged.
 
 ## MCP server
 

@@ -38,5 +38,5 @@ test('the browser entry keeps its TUI surface, and the package exports the core 
   assert.equal(typeof core.createGmSession, 'function');
   const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
   assert.equal(pkg.exports['./browser-core'], './src/browser/core.js');
-  assert.equal(pkg.sideEffects, false);
+  assert.deepEqual(pkg.sideEffects, ['./src/node/run-code.js']);
 });
