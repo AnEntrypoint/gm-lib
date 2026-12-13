@@ -44,7 +44,7 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
   if (scope !== 'full' && scope !== 'superagent') throw new TypeError('scope must be full or superagent');
   resolveProvider(settings);
   const eventRegistry = createSourceRegistry(eventSources);
-  const systemPrompt = scope === 'full' ? `${systemPromptFor(host)}\n\n${CAPABILITIES_PROMPT}\n\n${sourceInstructions(eventRegistry)}` : systemPromptFor(host);
+  const systemPrompt = scope === 'full' ? `${systemPromptFor(host)}\n\n${CAPABILITIES_PROMPT}` : systemPromptFor(host);
   const workspace = host?.workspace ?? '/workspace';
   const record = resume === null ? null : resume === 'latest' ? await store.latest().then((entry) => (entry ? store.load(entry.id) : null)) : await store.load(resume);
   if (resume !== null && resume !== 'latest' && record === null) throw new Error(`saved session ${resume} not found; refusing a fresh start`);
@@ -120,7 +120,11 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
       ...engineBase(undefined),
       instructions: plan ? `${rootPrompt}\n\n${PLAN_NOTE}` : rootPrompt,
       tools: offeredTools(),
-      contextMessages: () => instructions.contextMessages(),
+      contextMessages: async () => {
+        const base = await instructions.contextMessages();
+        const system = Array.isArray(base) ? base : (base?.system ?? []);
+        return { system: [...system, sourceInstructions(eventRegistry)], note: Array.isArray(base) ? null : (base?.note ?? null) };
+      },
       afterTools: async (calls, results) => {
         await quarantineFailures(results);
         results.forEach((outcome) => {
@@ -161,6 +165,7 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
     tools: () => hostTools,
     schedule: scheduler,
     events: eventBus,
+    addEventSource: (definition) => eventRegistry.register(definition),
     offered: () => offeredTools().map((tool) => tool.name),
     title: () => title,
     planMode: () => plan,

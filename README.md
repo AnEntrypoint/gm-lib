@@ -92,8 +92,11 @@ const source = {
   example: 'events_on({ source: "tab-title", filter: { value: "Marrow" }, action: { type: "prompt", prompt: "read the tab" } })',
 };
 const session = await createGmSession({ host, settings, eventSources: [source] });
+session.addEventSource(source); // or register one later, when a panel or tab appears
 session.events.emit('tab-title', { value: 'Marrow chat' }); // the host fires its source
 ```
+
+A source registered later is in the agent's instructions from the next turn, and `events_sources()` lists what is registered now.
 
 Subscriptions persist in `<session folder>/events.json`, through the host's `fsOp`, and survive a reload. Every firing is appended to `events.json.log`. A source fires at most 10 times a minute per subscription and 60 times a minute in all, and an identical event within a second is fired once. The bus is also exported for hosts that run their own loop: `createEventBus`, `createSourceRegistry`, `sourceInstructions`.
 

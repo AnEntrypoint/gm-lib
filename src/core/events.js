@@ -225,6 +225,7 @@ export const eventTools = (bus, registry) => [
     if (!registry.has(source)) throw new Error(`unknown source "${source}"; registered sources: ${registry.names().join(', ')}`);
     return bus.on({ source, ...rest });
   }),
+  defineTool('events_sources', 'List the event sources registered now, with their fields and an example.', {}, [], async () => registry.list().map(({ name, description, fields, example }) => ({ name, description, fields, example })), { idempotent: true }),
   defineTool('events_off', 'Cancel an event subscription by id.', { id: { type: 'string' } }, ['id'], async ({ id }) => ({ removed: await bus.off(id) }), { idempotent: true }),
   defineTool('events_list', 'List the event subscriptions with their source, action, fire count and next time.', {}, [], async () => bus.list(), { idempotent: true }),
 ];
