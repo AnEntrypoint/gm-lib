@@ -34,7 +34,7 @@ test('the engine streams text and runs a tool between model calls', async () => 
   for await (const event of turn) types.push(event.type);
   const result = await turn.result;
   assert.equal(result.stopReason, 'end_turn');
-  assert.deepEqual([...new Set(types)], ['text_delta', 'tool_start', 'tool_end']);
+  assert.deepEqual([...new Set(types)], ['text_delta', 'tool_args_delta', 'tool_start', 'tool_end']);
   assert.equal(provider.requests.length, 2);
   assert.deepEqual(toolMessages(provider.requests[1].body), [{ role: 'tool', tool_call_id: 'call_0_0', content: 'echo:hi' }]);
   assert.equal(engine.messages.at(-1).text, 'the tool said hi');
