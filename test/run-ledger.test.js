@@ -76,7 +76,8 @@ test('the run area refuses a finish with an unmarked asset, tdd_clean removes it
   assert.equal(toolMessages(provider.requests[3].body)[1].content, '["scratch.txt"]');
   const [runId] = logOf(host).map((event) => event.run);
   const area = join(root, 'work', 'ephemeral', runId);
-  assert.deepEqual(readdirSync(area).sort(), ['.manifest.json', 'acceptance.test.mjs']);
+  assert.equal(existsSync(area), false);
+  assert.equal(existsSync(join(root, 'test', 'acceptance.test.mjs')), true);
   assert.match(readFileSync(join(root, '.gitignore'), 'utf8'), /^work\/ephemeral\/$/m);
 });
 

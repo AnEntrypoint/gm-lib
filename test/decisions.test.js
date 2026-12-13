@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createGmSession, systemPromptFor } from '../src/index.js';
+import { createGmSession, createRun, systemPromptFor } from '../src/index.js';
 import { createNodeHost } from '../src/node/index.js';
 import { createNodeRunCode } from '../src/node/run-code.js';
 import { fakeSettings, scriptedProvider } from './support/fake-provider.js';
@@ -44,4 +44,26 @@ test('run_code bodies call verbs as plain functions in scope, with no gm namespa
   assert.equal(esm.ok, true);
   assert.deepEqual(esm.value, ['function', 'y', 'b']);
   assert.equal(typeof globalThis.read_file, 'undefined');
+});
+
+test('finish moves a kept passing test into test/, and removes a kept failing test and any kept non-test asset', async (t) => {
+  const { root, home } = sandbox(t);
+  const host = createNodeHost({ root, home });
+  const run = createRun({ host, id: 'run-settle' });
+  await run.begin();
+  await run.beginAssets();
+  await run.addAsset({ name: 'ok.test.mjs', body: "import test from 'node:test';\nimport assert from 'node:assert/strict';\ntest('ok', () => assert.equal(2, 2));\n", keep: true });
+  await run.addAsset({ name: 'bad.test.mjs', body: "import test from 'node:test';\nimport assert from 'node:assert/strict';\ntest('bad', () => assert.equal(2, 3));\n", keep: true });
+  await run.addAsset({ name: 'note.txt', body: 'kept but not a test', keep: true });
+  const ran = await run.runAssets();
+  assert.deepEqual(ran.passing, ['ok.test.mjs']);
+  const finished = await run.finish('settled');
+  assert.equal(finished.finished, true);
+  assert.equal(existsSync(join(root, 'test', 'ok.test.mjs')), true);
+  assert.equal(existsSync(join(root, 'work', 'ephemeral', 'run-settle')), false);
+  assert.equal(existsSync(join(root, 'test', 'bad.test.mjs')), false);
+  const runDir = join(host.sessionDir, 'runs');
+  const settle = readdirSync(runDir).flatMap((file) => readFileSync(join(runDir, file), 'utf8').trim().split('\n').map((line) => JSON.parse(line))).find((event) => event.kind === 'settle');
+  assert.deepEqual(settle.removed.sort(), ['bad.test.mjs', 'note.txt']);
+  assert.equal(settle.moved.length, 1);
 });

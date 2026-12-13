@@ -38,6 +38,7 @@ export const createEphemeral = ({ host, workspace, id }) => {
     if (!(await exists(manifestPath))) await save({ keep: {} });
     return { area, gitignoreUpdated: ignored };
   };
+  let passing = new Set();
   return {
     area,
     begin,
@@ -51,14 +52,16 @@ export const createEphemeral = ({ host, workspace, id }) => {
       if (keep) data.keep[name] = true;
       else delete data.keep[name];
       await save(data);
+      passing = new Set();
       return { path: `${area}/${name}`, keep: keep === true };
     },
     async run() {
       const files = (await assets()).filter((name) => TEST_FILE.test(name));
       if (files.length === 0) return { ok: false, error: 'the run area has no test files' };
-      const result = await host.bash(`env -u NODE_TEST_CONTEXT node --test --test-reporter=tap ${files.map((name) => quoted(`${area}/${name}`)).join(' ')}`);
-      const tests = topLevelResults(result.output);
-      return { ok: result.exitCode === 0, exitCode: result.exitCode, pass: tests.filter((test) => test.ok).length, fail: tests.filter((test) => !test.ok).length, tests };
+      const runs = await Promise.all(files.map((name) => host.bash(`env -u NODE_TEST_CONTEXT node --test --test-reporter=tap ${quoted(`${area}/${name}`)}`).then((result) => ({ name, result }))));
+      passing = new Set(runs.filter(({ result }) => result.exitCode === 0).map(({ name }) => name));
+      const tests = runs.flatMap(({ name, result }) => topLevelResults(result.output).map((test) => ({ ...test, file: name })));
+      return { ok: passing.size === files.length, passing: [...passing].sort(), pass: tests.filter((test) => test.ok).length, fail: tests.filter((test) => !test.ok).length, tests };
     },
     async clean() {
       const { keep } = await manifest();
@@ -69,6 +72,24 @@ export const createEphemeral = ({ host, workspace, id }) => {
         removed.push(name);
       }
       return removed;
+    },
+    async settle() {
+      const { keep } = await manifest();
+      const moved = [];
+      const removed = [];
+      for (const name of await assets()) {
+        if (keep[name] && passing.has(name)) {
+          const testDir = `${workspace}/test`;
+          await host.fsOp({ op: 'mkdir', path: testDir, recursive: true });
+          const target = (await exists(`${testDir}/${name}`)) ? `${testDir}/${id}-${name}` : `${testDir}/${name}`;
+          await host.fsOp({ op: 'rename', from: `${area}/${name}`, to: target });
+          moved.push(target);
+        } else {
+          await host.fsOp({ op: 'remove', path: `${area}/${name}` });
+          removed.push(name);
+        }
+      }
+      return { moved, removed };
     },
     async dispose() {
       if ((await assets()).length > 0 || !(await exists(area))) return false;

@@ -102,6 +102,11 @@ export const createRun = ({ host, id = newRunId(), task = '' }) => {
     },
     async finish(witness) {
       const blockers = await blockersOf(undefined);
+      if (blockers.length === 0 && (await ephemeral.assets()).length > 0) {
+        const settled = await ephemeral.settle();
+        await record({ kind: 'settle', moved: settled.moved, removed: settled.removed });
+      }
+      if (blockers.length === 0) await ephemeral.dispose();
       await record({ kind: 'finish', witness: String(witness ?? '').slice(0, 4000), blockers });
       return { finished: blockers.length === 0, blockers };
     },
