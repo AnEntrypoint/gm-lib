@@ -1,5 +1,6 @@
 import { decodeArgs, failure } from './tool-args.js';
 import { consoleSink, plainValue } from './code-source.js';
+import { verifyClaim } from './verify.js';
 
 const BATCH_NOTICE = 'Three run_code bodies in a row each made one verb call; put a step\'s independent calls in one body, for example with Promise.all.';
 const ALIASES = { run_shell: 'Bash', grep: 'grep_files', find: 'glob_files', fetch: 'FetchURL' };
@@ -24,9 +25,24 @@ const HOST_VERBS = [
   { name: 'tdd_add', description: 'Write a file into the test area of this run. keep true marks it to survive tdd_clean.', properties: { name: { type: 'string' }, body: { type: 'string' }, keep: { type: 'boolean' } }, required: ['name', 'body'] },
   { name: 'tdd_run', description: 'Run the test files of the test area with node --test and report each as pass or fail.', properties: {}, required: [] },
   { name: 'tdd_clean', description: 'Delete every asset of the test area that is not marked keep.', properties: {}, required: [] },
+  { name: 'verify_claim', description: 'Check a claim with checker subagents (default 3, run at once). Two refutations kill it; fewer than two valid votes leave it unverified.', properties: { claim: { type: 'string' }, checkers: { type: 'integer' } }, required: ['claim'] },
 ];
 
 const reply = (fields) => fields;
+
+const verdictOf = (text) => (/REFUTED/.test(text) ? 'refuted' : /HOLDS/.test(text) ? 'holds' : 'error');
+
+const verifyViaAgents = async (args, dispatch) => {
+  const claim = String(args.claim ?? '');
+  if (claim === '') throw new Error('field "claim" must be a string');
+  const checkers = Number.isInteger(args.checkers) && args.checkers > 0 ? args.checkers : 3;
+  const verdicts = await Promise.all(Array.from({ length: checkers }, (_, index) => dispatch('Agent', {
+    description: `checker ${index}`,
+    subagent_type: 'explore',
+    prompt: `CHECKER ${index}. Try to refute this claim by reading the code. Claim: ${claim}\nReply with one word: REFUTED or HOLDS.`,
+  }).then((raw) => verdictOf(JSON.parse(raw).result ?? ''), () => 'error')));
+  return verifyClaim({ claim, checkers, check: ({ index }) => verdicts[index] });
+};
 
 const hostError = (error) => {
   const message = String(error?.message ?? error);
@@ -189,7 +205,8 @@ export const createRunCodeTool = (host, siblings, { hostVerbs = HOST_VERBS.map((
       };
       const dispatch = async (name, args) => {
         if (name === 'verbs') return verbs(args);
-        const target = ALIASES[name] ?? name;
+        if (name === 'verify_claim') return verifyViaAgents(args ?? {}, dispatch);
+      const target = ALIASES[name] ?? name;
         const tool = tools.get(target);
         if (tool) {
           calls += 1;

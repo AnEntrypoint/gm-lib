@@ -101,7 +101,7 @@ Usage: `inputTokens` excludes cached input, which is reported as `cacheReadToken
 
 ## Claim verification
 
-`verifyClaim({ claim, checkers, refuteAt, minValid, check })` in `src/core/verify.js` runs the checkers (`check({ claim, index })` returns `refuted` or `holds`; a throw casts no vote). Two refutations kill the claim; fewer than two valid votes leave it unverified; otherwise it is verified. The library does not spawn checkers itself: the host supplies `check`. No run_code verb wraps it yet.
+`verifyClaim({ claim, checkers, refuteAt, minValid, check })` in `src/core/verify.js` runs the checkers (`check({ claim, index })` returns `refuted` or `holds`; a throw casts no vote). Two refutations kill the claim; fewer than two valid votes leave it unverified; otherwise it is verified. The run_code verb `gm.verify_claim({ claim, checkers })` runs the checkers as explore subagents at once (`CHECKER <n>` in each prompt; a checker that errors casts no vote), then applies `verifyClaim`. The library function takes any `check` the host supplies.
 
 ## Install witness
 
