@@ -1,0 +1,34 @@
+{
+  "name": "gm-lib",
+  "version": "0.1.0",
+  "description": "The gm coding agent as a library: provider calls, session, tool loop, permissions, instructions and a terminal TUI, with Node and browser host adapters and a gm CLI",
+  "type": "module",
+  "bin": {
+    "gm": "./bin/gm.js"
+  },
+  "exports": {
+    ".": "./src/index.js",
+    "./node": "./src/node/index.js",
+    "./browser": "./src/browser/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md",
+    "AGENTS.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "check": "node scripts/check.mjs",
+    "test": "node --test test/",
+    "witness": "node scripts/witness-live.mjs"
+  },
+  "repository": "https://github.com/AnEntrypoint/gm-lib.git",
+  "license": "MIT",
+  "devDependencies": {
+    "acorn": "^8.19.0"
+  }
+}

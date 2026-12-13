@@ -1,0 +1,117 @@
+import { readFileSync } from 'node:fs';
+import { createSessionStore } from '../core/session.js';
+import { createGmSession } from '../core/agent.js';
+import { modelLabel, resolveProvider } from '../core/provider.js';
+import { PERMISSION_MODES } from '../core/permissions.js';
+import { createNodeHost } from './host.js';
+import { createNodeTerminal, runNodeTui } from './terminal.js';
+import { loadNodeSettings } from './settings.js';
+import { runNodePrint } from './print.js';
+
+const VERSION = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
+
+export const USAGE = `usage: gm [options] [prompt]
+       gm -p <prompt>          run one turn, print the answer and exit
+       gm sessions             list saved sessions for this directory
+       gm check                show the provider, model and tools
+
+options:
+  -p, --print <prompt>        non-interactive: one turn, then exit (reads stdin when no prompt is given)
+  -c, --continue              continue the latest session in this directory
+  -r, --resume <id>           continue a named session
+  -m, --model <id>            model id (default GM_MODEL, else auto)
+      --base-url <url>        provider base URL (default GM_BASE_URL, else OpenRouter)
+      --env-file <path>       read OPENROUTER_API_KEY and GM_* settings from a .env file
+      --cwd <dir>             workspace directory (default the current directory)
+      --permission-mode <m>   ${PERMISSION_MODES.join(', ')} (default yolo)
+      --trace                 with -p, print each tool call to stderr
+  -v, --version
+  -h, --help`;
+
+const VALUED = { '-p': 'print', '--print': 'print', '-r': 'resume', '--resume': 'resume', '-m': 'model', '--model': 'model', '--base-url': 'baseUrl', '--env-file': 'envFile', '--cwd': 'cwd', '--permission-mode': 'permissionMode' };
+const FLAGS = { '-c': 'continue', '--continue': 'continue', '--trace': 'trace', '-v': 'version', '--version': 'version', '-h': 'help', '--help': 'help' };
+
+export const parseArgs = (argv) => {
+  const options = { words: [] };
+  for (let at = 0; at < argv.length; at++) {
+    const arg = argv[at];
+    const [name, inline] = arg.startsWith('--') && arg.includes('=') ? [arg.slice(0, arg.indexOf('=')), arg.slice(arg.indexOf('=') + 1)] : [arg, undefined];
+    if (VALUED[name]) {
+      const value = inline ?? argv[at + 1];
+      if (inline === undefined) at += 1;
+      if (name === '-p' || name === '--print') {
+        options.print = true;
+        if (value !== undefined && !value.startsWith('-')) options.words.push(value);
+        else if (value !== undefined) at -= 1;
+        continue;
+      }
+      if (value === undefined) throw new Error(`gm: ${name} needs a value\n${USAGE}`);
+      options[VALUED[name]] = value;
+    } else if (FLAGS[name]) options[FLAGS[name]] = true;
+    else if (arg.startsWith('-') && arg !== '-') throw new Error(`gm: unknown option '${arg}'\n${USAGE}`);
+    else options.words.push(arg);
+  }
+  return options;
+};
+
+const readStdin = async (stdin) => {
+  let text = '';
+  for await (const chunk of stdin) text += chunk;
+  return text;
+};
+
+export const main = async (argv = process.argv.slice(2), { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr, env = process.env } = {}) => {
+  let options;
+  try {
+    options = parseArgs(argv);
+  } catch (error) {
+    stderr.write(`${error.message}\n`);
+    return 2;
+  }
+  if (options.help || options.version) {
+    stdout.write(options.help ? `${USAGE}\n` : `gm-lib ${VERSION}\n`);
+    return 0;
+  }
+  if (options.permissionMode && !PERMISSION_MODES.includes(options.permissionMode)) {
+    stderr.write(`gm: --permission-mode must be one of ${PERMISSION_MODES.join(', ')}\n`);
+    return 2;
+  }
+  const settings = loadNodeSettings({ env, envFile: options.envFile ?? env.GM_ENV_FILE, overrides: { ...(options.model ? { GM_MODEL: options.model } : {}), ...(options.baseUrl ? { GM_BASE_URL: options.baseUrl } : {}) } });
+  const resume = options.continue ? 'latest' : options.resume ?? null;
+  const root = options.cwd ?? process.cwd();
+  const [command] = options.words;
+  try {
+    if (!options.print && command === 'sessions' && options.words.length === 1) {
+      const records = await createSessionStore(createNodeHost({ root, env })).list();
+      stdout.write(records.length ? `${records.map((record) => `${record.id}  ${record.turns} turns  ${record.title}`).join('\n')}\n` : 'no saved sessions\n');
+      return 0;
+    }
+    if (!options.print && command === 'check' && options.words.length === 1) {
+      const provider = resolveProvider(settings);
+      const session = await createGmSession({ host: createNodeHost({ root, env }), settings, interactive: false });
+      const names = session.tools().map((tool) => tool.name);
+      session.close();
+      stdout.write(`gm ready: ${modelLabel(provider)} (${provider.protocol}); key ${settings.apiKey ? 'set' : 'missing'}; workspace ${session.workspace}; tools ${names.join(', ')}\n`);
+      return 0;
+    }
+    if (options.print || !stdin.isTTY || !stdout.isTTY) {
+      const prompt = options.words.join(' ').trim() || (stdin.isTTY ? '' : (await readStdin(stdin)).trim());
+      if (!prompt) {
+        stderr.write(`gm: no prompt given\n${USAGE}\n`);
+        return 2;
+      }
+      const host = createNodeHost({ root, env });
+      return (await runNodePrint({ host, prompt, settings, resume, trace: options.trace === true, stdout, stderr, ...(options.permissionMode ? { permissionMode: options.permissionMode } : {}) })).exitCode;
+    }
+    const terminal = createNodeTerminal({ input: stdin, output: stdout });
+    const host = createNodeHost({ root, env, ask: terminal.ask });
+    return await runNodeTui({ host, terminal, settings, resume, initial: options.words.join(' ').trim(), permissionMode: options.permissionMode });
+  } catch (error) {
+    if (error?.cancelled) {
+      stderr.write('gm: cancelled\n');
+      return 130;
+    }
+    stderr.write(`gm: ${error?.message ?? error}\n`);
+    return 1;
+  }
+};

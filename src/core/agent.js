@@ -1,0 +1,204 @@
+import { createGmEngine } from './engine.js';
+import { gmSettings, modelLabel, resolveProvider } from './provider.js';
+import { systemPromptFor } from './prompt.js';
+import { createGmHostTools } from './tools.js';
+import { PROFILES, createAgentTool, visibleTools } from './subagent.js';
+import { createInstructionContext } from './instructions.js';
+import { createSessionStore } from './session.js';
+import { createPermissions } from './permissions.js';
+import { createUndo } from './undo.js';
+import { messagesToMarkdown } from './export.js';
+import { publishGmStatus } from './status.js';
+
+const PLAN_NOTE = 'Plan mode is on: you can only read. Investigate, then answer with a plan; do not claim to have changed anything.';
+const COMPACT_PROMPT = 'Summarize this conversation so far for your own later use: the goal, decisions made, files touched, and open tasks. Be compact and factual.';
+
+export const lastAssistantText = (messages) => {
+  const last = [...messages].reverse().find((message) => message.role === 'assistant' && message.text);
+  return last ? last.text.trim() : '';
+};
+
+const providerOptions = (settings, model) => ({
+  apiKey: settings.apiKey,
+  model: { id: model || settings.model || undefined, effort: settings.effort },
+  provider: { name: settings.providerName || 'custom', baseUrl: settings.baseUrl, protocol: settings.protocol, models: settings.models, fallbacks: settings.fallbacks ?? [] },
+});
+
+const userIndexes = (messages) => messages.flatMap((message, at) => (message.role === 'user' ? [at] : []));
+
+export const createGmSession = async ({ host, settings = gmSettings(), resume = null, onEvent = () => {}, tools, extraTools, profiles, store = createSessionStore(host), interactive = true, permissionMode = 'yolo' } = {}) => {
+  resolveProvider(settings);
+  const systemPrompt = systemPromptFor(host);
+  const workspace = host?.workspace ?? '/workspace';
+  const record = resume === null ? null : resume === 'latest' ? await store.latest().then((entry) => (entry ? store.load(entry.id) : null)) : await store.load(resume);
+  const permissions = createPermissions({ ask: interactive ? host?.ask : undefined, mode: permissionMode });
+  const undo = createUndo((payload) => host.fsOp(payload));
+  const hostTools = tools ?? createGmHostTools(interactive ? host : { ...host, ask: undefined }, extraTools);
+  let current = { ...settings };
+  let active = null;
+  let plan = false;
+  let title = record?.title;
+  const usage = { turns: 0, inputTokens: 0, outputTokens: 0, lastInputTokens: 0 };
+  const deliver = (text) => {
+    if (active) active.steer(text);
+    else session.prompt(text).catch(() => {});
+  };
+  if (!tools) hostTools.push(createAgentTool({ host, rootTools: () => hostTools, engineOptions: (model) => providerOptions(current, model), deliver, profiles, systemPrompt }));
+  permissions.wrap(hostTools);
+  if (host?.fsOp) undo.wrap(hostTools);
+  let id = record?.id ?? store.newId();
+  const freshInstructions = () => createInstructionContext({ fsOp: host?.fsOp, localState: host?.localState, root: workspace, home: host?.home ?? workspace, runtime: host?.runtime, interactive, permissionMode: permissions.mode });
+  let instructions = freshInstructions();
+  const build = (messages) => {
+    const next = createGmEngine({
+      ...providerOptions(current, undefined),
+      instructions: plan ? `${systemPrompt}\n\n${PLAN_NOTE}` : systemPrompt,
+      tools: plan ? visibleTools(PROFILES.plan, hostTools) : hostTools,
+      contextMessages: () => instructions.contextMessages(),
+      afterTools: (calls) => instructions.scopedRules(calls),
+      sessionId: id,
+      onEvent,
+    });
+    next.setMessages(messages);
+    return next;
+  };
+  let engine = build(record?.messages ?? []);
+  publishGmStatus({ state: 'idle', model: modelLabel(engine.provider), exitCode: null });
+  const save = () => store.save({ id, model: modelLabel(engine.provider), messages: engine.messages, title });
+  const rebuild = (messages = engine.messages) => {
+    engine = build(messages);
+    session.engine = engine;
+  };
+  const session = {
+    get id() {
+      return id;
+    },
+    engine,
+    store,
+    permissions,
+    undo,
+    usage,
+    resumed: record !== null,
+    model: () => engine.provider,
+    workspace,
+    effort: () => current.effort,
+    tools: () => hostTools,
+    title: () => title,
+    planMode: () => plan,
+    messageCount: () => engine.messages.length,
+    async *stream(text) {
+      publishGmStatus({ state: 'running', activity: 'thinking', model: modelLabel(engine.provider) });
+      undo.begin();
+      const turn = engine.prompt(text);
+      active = turn;
+      let failure = null;
+      try {
+        for await (const event of turn) {
+          if (event.type === 'tool_start') publishGmStatus({ activity: event.name });
+          onEvent(event);
+          yield event;
+        }
+        const result = await turn.result;
+        usage.turns += 1;
+        usage.inputTokens += result.usage?.inputTokens ?? 0;
+        usage.outputTokens += result.usage?.outputTokens ?? 0;
+        usage.lastInputTokens = result.usage?.inputTokens ?? usage.lastInputTokens;
+        const end = { type: 'turn_end', stopReason: result.stopReason, usage: result.usage };
+        onEvent(end);
+        yield end;
+        if (result.stopReason === 'cancelled') failure = Object.assign(new Error('cancelled'), { cancelled: true });
+        else if (result.stopReason === 'refused') failure = new Error('the model refused the request');
+      } catch (error) {
+        failure = error;
+      } finally {
+        active = null;
+        publishGmStatus({ state: 'idle', activity: null, turns: userIndexes(engine.messages).length });
+        await save().catch(() => {});
+      }
+      if (failure) throw failure;
+    },
+    async prompt(text) {
+      const before = engine.messages.length;
+      for await (const event of this.stream(text)) void event;
+      return lastAssistantText(engine.messages.slice(before));
+    },
+    abort: () => active?.cancel(),
+    steer: (text) => active?.steer(text),
+    reset() {
+      id = store.newId();
+      title = undefined;
+      instructions = freshInstructions();
+      rebuild([]);
+    },
+    async resumeSession(next) {
+      const loaded = await store.load(next);
+      id = loaded.id;
+      title = loaded.title;
+      instructions = freshInstructions();
+      rebuild(loaded.messages);
+      return loaded;
+    },
+    fork() {
+      const messages = structuredClone(engine.messages);
+      id = store.newId();
+      title = title ? `${title} (fork)` : undefined;
+      rebuild(messages);
+      return id;
+    },
+    rename(next) {
+      title = next;
+      return save();
+    },
+    setModel(name) {
+      current = { ...current, model: name };
+      rebuild();
+      publishGmStatus({ model: modelLabel(engine.provider) });
+    },
+    setEffort(level) {
+      current = { ...current, effort: level };
+      rebuild();
+    },
+    setPlan(on) {
+      plan = Boolean(on);
+      rebuild();
+    },
+    async compact() {
+      const helper = createGmEngine({ ...providerOptions(current, undefined), instructions: systemPrompt, tools: [], sessionId: id });
+      helper.setMessages(structuredClone(engine.messages));
+      const turn = helper.prompt(COMPACT_PROMPT);
+      for await (const event of turn) void event;
+      await turn.result;
+      const summary = lastAssistantText(helper.messages);
+      helper.close();
+      if (!summary) throw new Error('the model returned no summary');
+      const before = engine.messages.length;
+      rebuild([{ role: 'user', content: `Summary of the conversation so far:\n${summary}` }, { role: 'assistant', text: 'Understood. I will continue from that summary.', toolCalls: [] }]);
+      await save();
+      return { before, after: engine.messages.length };
+    },
+    async rewind(turns = 1) {
+      const users = userIndexes(engine.messages);
+      const count = Math.min(turns, users.length);
+      if (!count) return { turns: 0, files: [] };
+      const files = [];
+      for (let step = 0; step < count; step++) files.push(...(await undo.undo()));
+      rebuild(engine.messages.slice(0, users[users.length - count]));
+      await save();
+      return { turns: count, files };
+    },
+    async undoFiles() {
+      return undo.undo();
+    },
+    markdown: () => messagesToMarkdown(engine.messages, { title: title ?? id }),
+    async exportMarkdown() {
+      const path = `${workspace}/.gm/exports/${id}.md`;
+      await host.fsOp({ op: 'write', path, content: session.markdown() });
+      return path;
+    },
+    close() {
+      active?.cancel();
+      engine.close();
+    },
+  };
+  return session;
+};
