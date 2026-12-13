@@ -4,6 +4,7 @@ import { systemPromptFor } from './prompt.js';
 import { createGmHostTools } from './tools.js';
 import { createRun } from './run.js';
 import { createScheduler, scheduleTools } from './schedule.js';
+import { CAPABILITIES_PROMPT } from './capabilities.js';
 import { ORCHESTRATE_RULES } from './orchestrate.js';
 import { createRunCodeTool } from './run-code.js';
 import { PROFILES, createAgentTool, visibleTools } from './subagent.js';
@@ -41,7 +42,7 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
   if (surface !== 'code' && surface !== 'all') throw new TypeError('surface must be code or all');
   if (scope !== 'full' && scope !== 'superagent') throw new TypeError('scope must be full or superagent');
   resolveProvider(settings);
-  const systemPrompt = systemPromptFor(host);
+  const systemPrompt = scope === 'full' ? `${systemPromptFor(host)}\n\n${CAPABILITIES_PROMPT}` : systemPromptFor(host);
   const workspace = host?.workspace ?? '/workspace';
   const record = resume === null ? null : resume === 'latest' ? await store.latest().then((entry) => (entry ? store.load(entry.id) : null)) : await store.load(resume);
   if (resume !== null && resume !== 'latest' && record === null) throw new Error(`saved session ${resume} not found; refusing a fresh start`);
