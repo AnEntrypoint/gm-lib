@@ -9,6 +9,7 @@ import { createNodeTerminal, runNodeTui } from './terminal.js';
 import { loadNodeSettings } from './settings.js';
 import { runNodePrint } from './print.js';
 import { runGateCommand } from './gate.js';
+import { createSuperagent, createSuperagentTools, runSuperagentCommand } from './superagent.js';
 
 const SURFACES = ['code', 'all'];
 
@@ -18,6 +19,7 @@ export const USAGE = `usage: gm [options] [prompt]
        gm -p <prompt>          run one turn, print the answer and exit
        gm sessions             list saved sessions for this directory
        gm check                show the provider, model and tools
+       gm superagent <verb>    dispatch peers: list, start, status, resume, instruct, journal, stop, cycle, decisions, house, watch
 
 options:
   -p, --print <prompt>        non-interactive: one turn, then exit (reads stdin when no prompt is given)
@@ -29,11 +31,13 @@ options:
       --cwd <dir>             workspace directory (default the current directory)
       --permission-mode <m>   ${PERMISSION_MODES.join(', ')} (default yolo)
       --surface <s>           code: run_code is the only tool offered, every other tool is a run_code verb (default); all: every tool is offered
+      --session <id>          with -p: start a new session with this id; refused when it exists
+      --scope <s>             full (default), or superagent: the root offers only the superagent tools
       --trace                 with -p, print each tool call to stderr
   -v, --version
   -h, --help`;
 
-const VALUED = { '-p': 'print', '--print': 'print', '-r': 'resume', '--resume': 'resume', '-m': 'model', '--model': 'model', '--base-url': 'baseUrl', '--env-file': 'envFile', '--cwd': 'cwd', '--permission-mode': 'permissionMode', '--surface': 'surface' };
+const VALUED = { '-p': 'print', '--print': 'print', '-r': 'resume', '--resume': 'resume', '-m': 'model', '--model': 'model', '--base-url': 'baseUrl', '--env-file': 'envFile', '--cwd': 'cwd', '--permission-mode': 'permissionMode', '--surface': 'surface', '--session': 'sessionId', '--scope': 'scope' };
 const FLAGS = { '-c': 'continue', '--continue': 'continue', '--trace': 'trace', '-v': 'version', '--version': 'version', '-h': 'help', '--help': 'help' };
 
 export const parseArgs = (argv) => {
@@ -67,6 +71,7 @@ const readStdin = async (stdin) => {
 
 export const main = async (argv = process.argv.slice(2), { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr, env = process.env } = {}) => {
   if (argv[0] === 'gate') return runGateCommand(argv.slice(1), { root: process.cwd(), home: homedir(), env, stdout, stderr });
+  if (argv[0] === 'superagent') return runSuperagentCommand(argv.slice(1), { root: process.cwd(), home: homedir(), env, stdout, stderr });
   let options;
   try {
     options = parseArgs(argv);
@@ -82,11 +87,20 @@ export const main = async (argv = process.argv.slice(2), { stdin = process.stdin
     stderr.write(`gm: --permission-mode must be one of ${PERMISSION_MODES.join(', ')}\n`);
     return 2;
   }
+  if (options.scope && !['full', 'superagent'].includes(options.scope)) {
+    stderr.write('gm: --scope must be full or superagent\n');
+    return 2;
+  }
+  if (options.sessionId && options.resume) {
+    stderr.write('gm: --session and --resume cannot be used together\n');
+    return 2;
+  }
   if (options.surface && !SURFACES.includes(options.surface)) {
     stderr.write(`gm: --surface must be one of ${SURFACES.join(', ')}\n`);
     return 2;
   }
-  const hostOptions = { root: options.cwd ?? process.cwd(), env, ...(options.surface ? { surface: options.surface } : {}) };
+  const hostRoot = options.cwd ?? process.cwd();
+  const hostOptions = { root: hostRoot, env, superagentTools: () => createSuperagentTools(createSuperagent({ root: hostRoot, home: homedir(), env })), ...(options.surface ? { surface: options.surface } : {}), ...(options.scope ? { scope: options.scope } : {}) };
   const settings = loadNodeSettings({ env, envFile: options.envFile ?? env.GM_ENV_FILE, overrides: { ...(options.model ? { GM_MODEL: options.model } : {}), ...(options.baseUrl ? { GM_BASE_URL: options.baseUrl } : {}) } });
   const resume = options.continue ? 'latest' : options.resume ?? null;
   const root = options.cwd ?? process.cwd();
@@ -112,7 +126,7 @@ export const main = async (argv = process.argv.slice(2), { stdin = process.stdin
         return 2;
       }
       const host = createNodeHost(hostOptions);
-      return (await runNodePrint({ host, prompt, settings, resume, trace: options.trace === true, stdout, stderr, ...(options.permissionMode ? { permissionMode: options.permissionMode } : {}) })).exitCode;
+      return (await runNodePrint({ host, prompt, settings, resume, trace: options.trace === true, sessionId: options.sessionId ?? null, stdout, stderr, ...(options.permissionMode ? { permissionMode: options.permissionMode } : {}) })).exitCode;
     }
     const terminal = createNodeTerminal({ input: stdin, output: stdout });
     const host = createNodeHost({ ...hostOptions, ask: terminal.ask });

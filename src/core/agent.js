@@ -3,10 +3,11 @@ import { gmSettings, modelLabel, resolveProvider } from './provider.js';
 import { systemPromptFor } from './prompt.js';
 import { createGmHostTools } from './tools.js';
 import { createRun } from './run.js';
+import { ORCHESTRATE_RULES } from './orchestrate.js';
 import { createRunCodeTool } from './run-code.js';
 import { PROFILES, createAgentTool, visibleTools } from './subagent.js';
 import { createInstructionContext } from './instructions.js';
-import { createSessionStore } from './session.js';
+import { createSessionStore, validateSessionId } from './session.js';
 import { createPermissions } from './permissions.js';
 import { createUndo } from './undo.js';
 import { messagesToMarkdown } from './export.js';
@@ -28,19 +29,28 @@ const providerOptions = (settings, model) => ({
 
 const userIndexes = (messages) => messages.flatMap((message, at) => (message.role === 'user' ? [at] : []));
 
-export const createGmSession = async ({ host, settings = gmSettings(), resume = null, onEvent = () => {}, tools, extraTools, profiles, store = createSessionStore(host), interactive = true, permissionMode = 'yolo', surface = host?.surface ?? 'code' } = {}) => {
+const superagentToolsOf = (host) => {
+  if (typeof host?.superagentTools !== 'function') throw new Error('scope superagent needs a host that offers superagent tools');
+  return host.superagentTools();
+};
+
+export const createGmSession = async ({ host, settings = gmSettings(), resume = null, onEvent = () => {}, tools, extraTools, profiles, store = createSessionStore(host), interactive = true, permissionMode = 'yolo', surface = host?.surface ?? 'code', scope = host?.scope ?? 'full', sessionId = null } = {}) => {
   if (surface !== 'code' && surface !== 'all') throw new TypeError('surface must be code or all');
+  if (scope !== 'full' && scope !== 'superagent') throw new TypeError('scope must be full or superagent');
   resolveProvider(settings);
   const systemPrompt = systemPromptFor(host);
   const workspace = host?.workspace ?? '/workspace';
   const record = resume === null ? null : resume === 'latest' ? await store.latest().then((entry) => (entry ? store.load(entry.id) : null)) : await store.load(resume);
+  if (resume !== null && resume !== 'latest' && record === null) throw new Error(`saved session ${resume} not found; refusing a fresh start`);
+  if (sessionId !== null) validateSessionId(sessionId);
+  if (sessionId !== null && record !== null) throw new Error(`session ${sessionId} already exists; resume it instead`);
   const permissions = createPermissions({ ask: interactive ? host?.ask : undefined, mode: permissionMode });
   const undo = createUndo((payload) => host.fsOp(payload));
   const toolHost = interactive ? host : { ...host, ask: undefined };
   const hostExtras = typeof host?.extraTools === 'function' ? host.extraTools(toolHost) : host?.extraTools ?? [];
   let run = null;
   const runOf = () => run;
-  const hostTools = tools ?? createGmHostTools(toolHost, [...hostExtras, ...(extraTools ?? [])], { run: runOf });
+  const hostTools = tools ?? (scope === 'superagent' ? superagentToolsOf(host) : createGmHostTools(toolHost, [...hostExtras, ...(extraTools ?? [])], { run: runOf }));
   let current = { ...settings };
   const engineBase = (model) => ({ ...providerOptions(current, model), ...(host?.fetch ? { fetch: host.fetch } : {}) });
   let active = null;
@@ -51,13 +61,14 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
     if (active) active.steer(text);
     else session.prompt(text).catch(() => {});
   };
-  if (!tools) hostTools.push(createAgentTool({ host, rootTools: () => hostTools, engineOptions: (model) => engineBase(model), deliver, profiles, systemPrompt }));
+  if (!tools && scope === 'full') hostTools.push(createAgentTool({ host, rootTools: () => hostTools, engineOptions: (model) => engineBase(model), deliver, profiles, systemPrompt }));
   permissions.wrap(hostTools);
   if (host?.fsOp) undo.wrap(hostTools);
-  let id = record?.id ?? store.newId();
+  let id = record?.id ?? sessionId ?? store.newId();
   const freshInstructions = () => createInstructionContext({ fsOp: host?.fsOp, localState: host?.localState, root: workspace, home: host?.home ?? workspace, runtime: host?.runtime, interactive, permissionMode: permissions.mode });
   let instructions = freshInstructions();
   const rootRunCode = hostTools.find((tool) => tool.name === 'run_code');
+  const rootPrompt = scope === 'superagent' ? `${systemPrompt}\n\n${ORCHESTRATE_RULES}` : systemPrompt;
   const offeredTools = () => {
     if (surface === 'all' || !rootRunCode) return plan ? visibleTools(PROFILES.plan, hostTools) : hostTools;
     if (!plan) return [rootRunCode];
@@ -75,7 +86,7 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
   const build = (messages) => {
     const next = createGmEngine({
       ...engineBase(undefined),
-      instructions: plan ? `${systemPrompt}\n\n${PLAN_NOTE}` : systemPrompt,
+      instructions: plan ? `${rootPrompt}\n\n${PLAN_NOTE}` : rootPrompt,
       tools: offeredTools(),
       contextMessages: () => instructions.contextMessages(),
       afterTools: async (calls, results) => {

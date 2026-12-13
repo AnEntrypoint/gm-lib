@@ -1,0 +1,136 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { createGmSession } from '../src/index.js';
+import { createNodeHost, nodeSessionDir } from '../src/node/index.js';
+import { createSuperagent, createSuperagentTools } from '../src/node/superagent.js';
+import { fakeSettings, scriptedProvider, startProviderServer } from './support/fake-provider.js';
+
+const run = promisify(execFile);
+const BIN = fileURLToPath(new URL('../bin/gm.js', import.meta.url));
+const SRC = fileURLToPath(new URL('../src', import.meta.url));
+
+const fixture = (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gm-lib-super-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const home = join(dir, 'home');
+  const project = join(dir, 'alpha');
+  const ws = join(dir, 'ws');
+  mkdirSync(home);
+  mkdirSync(project);
+  mkdirSync(ws);
+  writeFileSync(join(project, 'AGENTS.md'), '# alpha\n');
+  return { dir, home, project, ws, env: { PATH: process.env.PATH, HOME: home, GM_GATE_SLOTS: '1', OPENROUTER_API_KEY: 'k', GM_MODEL: 'fake/model' } };
+};
+
+const sa = (args, env, cwd) => run(process.execPath, [BIN, 'superagent', ...args], { cwd, env }).then(
+  (result) => ({ code: 0, stdout: result.stdout, stderr: result.stderr }),
+  (error) => ({ code: error.code, stdout: error.stdout, stderr: error.stderr }),
+);
+
+test('resuming a saved session that is missing is refused, and no fresh session is started', async (t) => {
+  const fx = fixture(t);
+  const provider = scriptedProvider([{ text: 'unused' }]);
+  const host = createNodeHost({ root: fx.project, home: fx.home, fetch: provider.fetch });
+  await assert.rejects(createGmSession({ host, settings: fakeSettings(), interactive: false, resume: 'peer-missing-1' }), /refusing a fresh start/);
+  assert.equal(provider.requests.length, 0);
+});
+
+test('a peer keeps its conversation across turns, and a lost saved session is refused without a fresh start', async (t) => {
+  const fx = fixture(t);
+  const server = await startProviderServer([{ text: 'first answer' }, { text: 'second answer' }]);
+  t.after(() => server.close());
+  const env = { ...fx.env, GM_BASE_URL: server.url };
+  assert.equal((await sa(['start', 'alpha', fx.project], env, fx.ws)).code, 0);
+  const first = await sa(['instruct', 'alpha', 'first', 'prompt'], env, fx.ws);
+  assert.equal(first.code, 0);
+  assert.equal(first.stdout, 'first answer\n');
+  const second = await sa(['instruct', 'alpha', 'second', 'prompt'], env, fx.ws);
+  assert.equal(second.stdout, 'second answer\n');
+  assert.deepEqual(server.requests[1].body.messages.filter((message) => message.role === 'user').map((message) => message.content.split('\n')[0]), ['first prompt', 'second prompt']);
+  assert.deepEqual(server.requests[0].body.tools.map((tool) => tool.function.name), ['run_code']);
+  const registry = JSON.parse(readFileSync(join(fx.home, '.gm', 'superagent', 'peers.json'), 'utf8'));
+  rmSync(join(nodeSessionDir(fx.project, fx.home), `${registry.alpha.session}.json`));
+  const lost = await sa(['instruct', 'alpha', 'third', 'prompt'], env, fx.ws);
+  assert.equal(lost.code, 4);
+  assert.match(lost.stderr, /missing; refusing a fresh start/);
+  assert.equal(server.requests.length, 2);
+  const status = JSON.parse((await sa(['status', 'alpha'], env, fx.ws)).stdout);
+  assert.equal(status.sessionSaved, false);
+  assert.equal(status.turns, 2);
+});
+
+test('the root scope offers only the superagent tools, and the orchestrate rules are its system prompt', async (t) => {
+  const fx = fixture(t);
+  const superagent = createSuperagent({ root: fx.ws, home: fx.home, env: fx.env });
+  const provider = scriptedProvider([{ text: 'ready' }]);
+  const host = createNodeHost({ root: fx.ws, home: fx.home, fetch: provider.fetch, superagentTools: () => createSuperagentTools(superagent) });
+  const session = await createGmSession({ host, settings: fakeSettings(), interactive: false, scope: 'superagent' });
+  t.after(() => session.close());
+  assert.deepEqual([...session.offered()].sort(), ['cycle', 'instruct', 'journal', 'list_projects', 'start', 'status', 'stop']);
+  await session.prompt('hello');
+  assert.match(provider.requests[0].body.messages[0].content, /# Orchestrate/);
+});
+
+test('cycle reads the peers, the gate, the queue files and the decisions in one call', async (t) => {
+  const fx = fixture(t);
+  mkdirSync(join(fx.ws, 'specs', 'queue'), { recursive: true });
+  writeFileSync(join(fx.ws, 'specs', 'queue', 'alpha.md'), '1. write the note\n2. verify it\na note that is not an item\n');
+  writeFileSync(join(fx.ws, 'specs', 'decisions.md'), '- D1 2026-12-13 pick a model | options: a, b | recommended: a | blocks: alpha\n');
+  assert.equal((await sa(['start', 'alpha', fx.project], fx.env, fx.ws)).code, 0);
+  const cycle = JSON.parse((await sa(['cycle'], fx.env, fx.ws)).stdout);
+  assert.deepEqual(cycle.queues, { alpha: 2 });
+  assert.equal(cycle.decisions.length, 1);
+  assert.equal(cycle.peers[0].name, 'alpha');
+  assert.ok(cycle.host.freeMb > 0);
+});
+
+test('watch wakes on the first finished turn of any peer', async (t) => {
+  const fx = fixture(t);
+  assert.equal((await sa(['start', 'alpha', fx.project], fx.env, fx.ws)).code, 0);
+  const watching = sa(['watch', '--timeout', '15000'], fx.env, fx.ws);
+  await new Promise((done) => setTimeout(done, 1500));
+  appendFileSync(join(fx.home, '.gm', 'superagent', 'journal', 'alpha.jsonl'), `${JSON.stringify({ at: 'now', kind: 'turn', name: 'alpha', exitCode: 0, text: 'done' })}\n`);
+  const woke = JSON.parse((await watching).stdout);
+  assert.equal(woke.name, 'alpha');
+  assert.equal(woke.kind, 'turn');
+  assert.equal(woke.exitCode, 0);
+});
+
+test('house removes a stale busy lock and a day-old gate result, and reports each one', async (t) => {
+  const fx = fixture(t);
+  const busy = join(fx.home, '.gm', 'superagent', 'busy');
+  mkdirSync(busy, { recursive: true });
+  writeFileSync(join(busy, 'gamma.json'), JSON.stringify({ pid: 2147483646, startedAt: 'x' }));
+  const results = join(fx.home, '.gm', 'gate', 'results');
+  mkdirSync(results, { recursive: true });
+  const old = join(results, 'proj-old.log');
+  writeFileSync(old, 'x');
+  const aged = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+  utimesSync(old, aged, aged);
+  const fresh = join(results, 'proj-new.log');
+  writeFileSync(fresh, 'y');
+  const house = JSON.parse((await sa(['house'], fx.env, fx.ws)).stdout);
+  assert.deepEqual(house.removed.sort(), ['gate result proj-old.log', 'stale busy lock gamma.json']);
+  assert.equal(existsSync(old), false);
+  assert.equal(existsSync(fresh), true);
+  assert.equal(existsSync(join(busy, 'gamma.json')), false);
+});
+
+test('nothing under src names the hyperagent project', () => {
+  const offenders = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (/hyperagent/i.test(readFileSync(path, 'utf8'))) offenders.push(relative(SRC, path));
+    }
+  };
+  walk(SRC);
+  assert.deepEqual(offenders, []);
+});

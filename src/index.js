@@ -12,6 +12,7 @@ export { createFsOps } from './core/fs-ops.js';
 export { createBashTool, createAskTool, BASH_DESCRIPTION } from './core/shell-tools.js';
 export { createRunCodeTool } from './core/run-code.js';
 export { createRun, newRunId, schemaHash, MAX_FINISH_REFUSALS } from './core/run.js';
+export { ORCHESTRATE_RULES } from './core/orchestrate.js';
 export { createEphemeral } from './core/ephemeral.js';
 export { consoleSink, plainValue, wrapBody, gmModuleId, gmRunId } from './core/code-source.js';
 export { createAgentTool, visibleTools, PROFILES } from './core/subagent.js';

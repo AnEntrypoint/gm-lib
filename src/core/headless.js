@@ -10,12 +10,13 @@ const summary = (event) => {
   return `[${event.name}${detail ? ` ${String(detail).replace(/\s+/g, ' ').slice(0, 100)}` : ''}]`;
 };
 
-export const runGmHeadless = async ({ host, prompt, settings = gmSettings(), resume = null, signal, trace = false, permissionMode }) => {
+export const runGmHeadless = async ({ host, prompt, settings = gmSettings(), resume = null, sessionId = null, signal, trace = false, permissionMode }) => {
   const lines = [];
   const session = await createGmSession({
     host,
     settings,
     resume,
+    sessionId,
     interactive: false,
     ...(permissionMode ? { permissionMode } : {}),
     onEvent: (event) => {

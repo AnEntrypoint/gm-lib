@@ -77,6 +77,19 @@ A turn is a run (`src/core/run.js`). It opens with `begin` (which locks a hash o
 
 `gm gate run <label> [--tree T] [--force] [--detach] -- <command>` runs a ticket in the workspace. A label starts with the project name and a dash, and a label that already passed on its tree prints `CACHED` and runs nothing (`--force` reruns). Every ticket ends with a `<PART>_DONE <exit code>` line. `GM_GATE_SLOTS` (default 1) bounds the tickets that run at once; a waiting ticket holds no slot. `--detach` returns the ticket id; `gm gate wait <id> [--timeout ms]` exits 124 when the wait times out (not success), `gm gate stop <id>` kills the ticket's process group and records it cancelled, and `gm gate list` and `gm gate history [n]` read `~/.gm/gate`. A failed ticket is never recorded as passed. The tree defaults to the short git HEAD, or `untracked` outside a repository.
 
+## Superagent
+
+`gm superagent` is the native dispatch layer, in `src/node/superagent.js`. It keeps a registry of peers in `~/.gm/superagent/peers.json` (a peer is a project folder and its saved session), a journal per peer under `journal/`, and a busy lock under `busy/` while a turn runs.
+
+- `start <name> <dir>` registers a peer. The first `instruct` starts its session with `--session <id>`; every later one resumes it with `-r`. A missing saved session is refused with exit 4 and no session is written (`createGmSession` refuses a missing `resume` id too).
+- `instruct <name> <prompt>` runs one turn as a child `gm -p` in the peer folder and records the reply in the journal. A busy peer is refused (exit 3); `stop <name>` kills the turn's process group.
+- `cycle` reads the peers, the gate tickets, `specs/*.md`, the queue files `specs/queue/<peer>.md` (numbered lines) and `specs/decisions.md` (lines `- D<n> ...`), and the host memory, in one call. `decisions` lists the ledger.
+- `watch [--timeout ms]` returns the first turn or stop entry that any peer journals after it starts.
+- `house [--dry-run]` removes stale busy locks and gate results older than a day, and names each one.
+- `--scope superagent` makes the root agent offer only `list_projects`, `start`, `cycle`, `stop`, `status`, `instruct` and `journal`, with `ORCHESTRATE_RULES` (`src/core/orchestrate.js`) as its system prompt. Peers are ordinary gm sessions, so they offer run_code alone.
+- The root's `cycle` tool is an addition to the six named in the spec: the orchestrate rules begin with the one-call state read, so the root needs it.
+- Nothing under `src` names the other dispatcher; `test/superagent.test.js` checks it.
+
 ## Rules
 
 - No comments in code; explanations go here.
