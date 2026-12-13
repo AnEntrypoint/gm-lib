@@ -15,7 +15,7 @@ const setup = (t) => {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const root = join(dir, 'proj');
   mkdirSync(root);
-  return { root, env: { PATH: process.env.PATH, HOME: join(dir, 'home'), GM_GATE_SLOTS: '1' } };
+  return { root, env: { PATH: process.env.PATH, HOME: join(dir, 'home'), USERPROFILE: join(dir, 'home'), GM_GATE_SLOTS: '1' } };
 };
 
 const gate = (root, env, args) => run(process.execPath, [BIN, 'gate', ...args], { cwd: root, env }).then(

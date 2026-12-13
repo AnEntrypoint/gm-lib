@@ -2,7 +2,7 @@ import * as nodeFs from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { availableParallelism, homedir, platform, release, tmpdir } from 'node:os';
 import * as nodePath from 'node:path';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { createFsOps } from '../core/fs-ops.js';
 import { createNodeRunCode } from './run-code.js';
 
@@ -12,7 +12,16 @@ export const projectSlug = (path) => resolve(path).replace(/[^A-Za-z0-9._-]+/g, 
 
 export const nodeSessionDir = (root, home = homedir()) => join(home, '.gm', 'projects', projectSlug(root), 'sessions');
 
-const which = (name) => spawnSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).stdout.trim();
+const which = (name, env = process.env) => {
+  const exts = process.platform === 'win32' ? ['', '.exe', '.cmd', '.bat'] : [''];
+  for (const dir of (env.PATH ?? env.Path ?? '').split(delimiter).filter(Boolean)) {
+    for (const ext of exts) {
+      const path = join(dir, `${name}${ext}`);
+      if (nodeFs.existsSync(path)) return path;
+    }
+  }
+  return '';
+};
 
 const gitWorktree = (root) => {
   const result = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8' });

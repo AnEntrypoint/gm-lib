@@ -25,7 +25,7 @@ const fixture = (t) => {
   mkdirSync(project);
   mkdirSync(ws);
   writeFileSync(join(project, 'AGENTS.md'), '# alpha\n');
-  return { dir, home, project, ws, env: { PATH: process.env.PATH, HOME: home, GM_GATE_SLOTS: '1', OPENROUTER_API_KEY: 'k', GM_MODEL: 'fake/model' } };
+  return { dir, home, project, ws, env: { PATH: process.env.PATH, HOME: home, USERPROFILE: home, GM_GATE_SLOTS: '1', OPENROUTER_API_KEY: 'k', GM_MODEL: 'fake/model' } };
 };
 
 const sa = (args, env, cwd) => run(process.execPath, [BIN, 'superagent', ...args], { cwd, env }).then(

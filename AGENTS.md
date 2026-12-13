@@ -124,6 +124,8 @@ Usage: `inputTokens` excludes cached input, which is reported as `cacheReadToken
 
 `npm test` runs with `--test-timeout=180000`, so a hung test fails by name. CI sets `timeout-minutes` on the job (20) and on the test step (15). A Windows hang in the suite was traced to a spawn of a missing shell that never settled.
 
+Windows rules for tests and the Node adapter: `os.homedir()` reads `USERPROFILE`, not `HOME`, so a test that sets `HOME` for a child process sets `USERPROFILE` too. `npm` is `npm.cmd` and runs through a shell. README files are read with CRLF normalised. POSIX process-group and `$!` checks are skipped on win32. `which` searches `PATH` itself and does not spawn `sh`.
+
 ## Install witness
 
 `npm install --prefix <scratch> github:AnEntrypoint/gm-lib` installed the package from `main` (one package added), and `<scratch>/node_modules/.bin/gm --version` printed `gm-lib 0.1.0`. It needs network, so the suite does not run it; `test/readme.test.js` checks the packed tarball instead.

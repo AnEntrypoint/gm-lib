@@ -70,7 +70,7 @@ test('finish moves a kept passing test into test/, and removes a kept failing te
   assert.equal(settle.moved.length, 1);
 });
 
-test('finish stops a process a run spawned that is still alive, by its pid', async (t) => {
+test('finish stops a process a run spawned that is still alive, by its pid', { skip: process.platform === 'win32' && 'POSIX process groups and $! pids' }, async (t) => {
   const { root, home } = sandbox(t);
   const host = createNodeHost({ root, home });
   const run = createRun({ host, id: 'run-orphan' });

@@ -7,13 +7,22 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const BIN = fileURLToPath(new URL('../bin/gm.js', import.meta.url));
+const REPLY_MS = 20000;
 
-const session = (t) => {
+const session = async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gm-lib-mcp-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, 'a.txt'), 'alpha\n');
-  const child = spawn(process.execPath, [BIN, 'mcp'], { cwd: dir, env: { PATH: process.env.PATH, HOME: join(dir, 'home') }, stdio: ['pipe', 'pipe', 'pipe'] });
-  t.after(() => child.kill());
+  const child = spawn(process.execPath, [BIN, 'mcp'], { cwd: dir, env: { PATH: process.env.PATH, HOME: join(dir, 'home'), USERPROFILE: join(dir, 'home') }, stdio: ['pipe', 'pipe', 'pipe'] });
+  let stderr = '';
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk;
+  });
+  t.after(async () => {
+    const exited = new Promise((done) => child.once('exit', done));
+    child.kill();
+    await exited;
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  });
   const waiting = new Map();
   let buffer = '';
   child.stdout.on('data', (chunk) => {
@@ -27,20 +36,25 @@ const session = (t) => {
     }
   });
   let serial = 0;
-  const request = (method, params) => new Promise((done) => {
+  const request = (method, params) => new Promise((done, fail) => {
     const id = ++serial;
+    const timer = setTimeout(() => {
+      waiting.delete(id);
+      fail(new Error(`no reply to ${method} within ${REPLY_MS} ms; stderr: ${stderr}`));
+    }, REPLY_MS);
     waiting.set(id, (message) => {
+      clearTimeout(timer);
       waiting.delete(id);
       done(message);
     });
     child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
   });
   const notify = (method) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method })}\n`);
-  return { request, notify, child };
+  return { request, notify };
 };
 
 test('gm mcp serves run_code and finish as a standard MCP server, and finish names what blocks it', async (t) => {
-  const { request, notify } = session(t);
+  const { request, notify } = await session(t);
   const init = await request('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '0' } });
   assert.equal(init.result.protocolVersion, '2024-11-05');
   assert.deepEqual(init.result.capabilities, { tools: {} });
