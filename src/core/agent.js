@@ -3,6 +3,7 @@ import { gmSettings, modelLabel, resolveProvider } from './provider.js';
 import { systemPromptFor } from './prompt.js';
 import { createGmHostTools } from './tools.js';
 import { createRun } from './run.js';
+import { createScheduler, scheduleTools } from './schedule.js';
 import { ORCHESTRATE_RULES } from './orchestrate.js';
 import { createRunCodeTool } from './run-code.js';
 import { PROFILES, createAgentTool, visibleTools } from './subagent.js';
@@ -63,7 +64,14 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
     if (active) active.steer(text);
     else session.prompt(text).catch(() => {});
   };
+  const wake = (text) => (active ? Promise.resolve(active.steer(text)) : session.prompt(text));
+  const scheduler = createScheduler({ host, path: `${host.sessionDir ?? `${workspace}/.gm/sessions`}/schedules.json`, deliver: (prompt, meta) => wake(`<scheduled-follow-up job="${meta.job}" reason="${meta.reason}">\n${prompt}\n</scheduled-follow-up>`) });
+  if (!tools && scope === 'full') hostTools.push(...scheduleTools(scheduler));
   if (!tools && scope === 'full') hostTools.push(createAgentTool({ host, rootTools: () => hostTools, engineOptions: (model) => engineBase(model), deliver, profiles, systemPrompt }));
+  const schedulerTimer = setInterval(() => {
+    scheduler.tick().catch(() => {});
+  }, 1000);
+  schedulerTimer.unref?.();
   permissions.wrap(hostTools);
   if (host?.fsOp) undo.wrap(hostTools);
   let id = record?.id ?? sessionId ?? store.newId();
@@ -126,6 +134,7 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
     workspace,
     effort: () => current.effort,
     tools: () => hostTools,
+    schedule: scheduler,
     offered: () => offeredTools().map((tool) => tool.name),
     title: () => title,
     planMode: () => plan,
@@ -245,6 +254,7 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
       return path;
     },
     close() {
+      clearInterval(schedulerTimer);
       active?.cancel();
       engine.close();
     },
