@@ -45,6 +45,20 @@ Sizes in characters of the reply text, measured by calling the run_code tool dir
 
 The third single-call body in a row adds the batch notice, so `fs_readdir` in the measurement carries it. This is the ceiling: a new reply shape must not exceed its recorded size.
 
+## Git call sites
+
+Every git call in the library, checked against the code. The library has no git verb; the model reaches git through Bash, and the runtime facts only describe the checkout.
+
+| Site | Call | Needs git | Outside a repository |
+| --- | --- | --- | --- |
+| `src/node/host.js` `nodeRuntime` | `which git` | no | `git_available` is false when git is not on PATH, and nothing else runs |
+| `src/node/host.js` `gitWorktree` | `git rev-parse --show-toplevel` in the workspace | no | the status is non-zero, so the runtime reports `git_worktree: unavailable` and no error reaches a run |
+| `src/core/instructions.js` | renders `git_available` and `git_worktree` | no | prints the values it was given |
+| `src/core/subagent.js` | text in the explore prompt that names `git status` | no | no call; the model runs it only through Bash |
+| `src/browser/prompt.js`, `src/browser/host.js` | browser facts (`gitAvailable: false`) | no | no call |
+
+Red check (a git call that fails the run outside a repository): none. Witnesses: the session and `gm check` tests in `test/core-loop.test.js` and `test/cli.test.js` run in a temporary directory that is not a repository.
+
 ## Rules
 
 - No comments in code; explanations go here.

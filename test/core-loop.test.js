@@ -143,6 +143,19 @@ test('run_code replies are the value alone: console only when printed, failures 
   assert.deepEqual(JSON.parse(replies[3]), { error: 'boom' });
 });
 
+test('a session runs from a directory with no git repository', async (t) => {
+  const { session, provider, root } = await sessionFor(t, [
+    { tools: [{ name: 'run_code', args: { body: "await gm.write_file({ path: 'note.txt', content: 'kept' });\nreturn String(await gm.read_file({ path: 'note.txt' }));" } }] },
+    { text: 'done' },
+  ], { session: { surface: 'code' } });
+  await session.prompt('write and read a note');
+  assert.match(provider.requests[0].body.messages[0].content, /git_worktree: unavailable/);
+  const reply = toolMessages(provider.requests[1].body)[0].content;
+  assert.match(reply, /kept/);
+  assert.doesNotMatch(reply, /fatal|not a git repository/);
+  assert.equal(existsSync(join(root, '.git')), false);
+});
+
 test('a provider error surfaces with the key redacted and the turn fails', async (t) => {
   const { session } = await sessionFor(t, [{ status: 400, error: 'bad key test-key here' }]);
   await assert.rejects(session.prompt('hi'), (error) => /HTTP 400/.test(error.message) && !error.message.includes('test-key'));

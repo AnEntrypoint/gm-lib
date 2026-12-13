@@ -94,6 +94,7 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
     workspace,
     effort: () => current.effort,
     tools: () => hostTools,
+    offered: () => offeredTools().map((tool) => tool.name),
     title: () => title,
     planMode: () => plan,
     messageCount: () => engine.messages.length,

@@ -49,6 +49,15 @@ test('gm -p under the default surface runs its turn through run_code alone', asy
   assert.deepEqual(server.requests[0].body.tools.map((tool) => tool.function.name), ['run_code']);
 });
 
+test('gm check runs from a directory with no git repository', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gm-lib-nogit-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'keys.env'), 'OPENROUTER_API_KEY="check-secret"\n');
+  const { stdout } = await run(process.execPath, [BIN, '--env-file', join(dir, 'keys.env'), 'check'], { cwd: dir, env: { PATH: process.env.PATH, HOME: dir } });
+  assert.match(stdout, /^gm ready: .*key set; workspace .*; tools run_code/);
+  assert.ok(!stdout.includes('check-secret'));
+});
+
 test('gm reports a bad option and its version', async () => {
   await assert.rejects(run(process.execPath, [BIN, '--nope']), (error) => error.code === 2 && /unknown option '--nope'/.test(error.stderr));
   const { stdout } = await run(process.execPath, [BIN, '--version']);

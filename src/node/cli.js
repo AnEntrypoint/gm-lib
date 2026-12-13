@@ -97,7 +97,7 @@ export const main = async (argv = process.argv.slice(2), { stdin = process.stdin
     if (!options.print && command === 'check' && options.words.length === 1) {
       const provider = resolveProvider(settings);
       const session = await createGmSession({ host: createNodeHost(hostOptions), settings, interactive: false });
-      const names = session.tools().map((tool) => tool.name);
+      const names = session.offered();
       session.close();
       stdout.write(`gm ready: ${modelLabel(provider)} (${provider.protocol}); key ${settings.apiKey ? 'set' : 'missing'}; workspace ${session.workspace}; tools ${names.join(', ')}\n`);
       return 0;
