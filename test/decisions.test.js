@@ -90,3 +90,23 @@ test('finish stops a process a run spawned that is still alive, by its pid', asy
   }
   assert.fail('the orphan is still alive');
 });
+
+const verifiedScenario = async (t, writeStep, checkStep) => {
+  const { root, home } = sandbox(t);
+  const provider = scriptedProvider([writeStep, { text: 'done' }, checkStep, { text: 'verified' }]);
+  const host = createNodeHost({ root, home, fetch: provider.fetch });
+  const session = await createGmSession({ host, settings: fakeSettings(), interactive: false, surface: 'all' });
+  t.after(() => session.close());
+  const answer = await session.prompt('write a note');
+  return { answer, provider, root };
+};
+
+test('finish is refused while a changed file has no green check after its last write, on either write route', async (t) => {
+  const top = await verifiedScenario(t, { tools: [{ name: 'write_file', args: { path: 'note.txt', content: 'x' } }] }, { tools: [{ name: 'Bash', args: { command: 'true' } }] });
+  assert.equal(top.answer, 'verified');
+  assert.equal(top.provider.requests.length, 4);
+  assert.match(top.provider.requests[2].body.messages.filter((message) => message.role === 'user').at(-1).content, /changed file not verified after its last write: note\.txt/);
+  const verb = await verifiedScenario(t, { tools: [{ name: 'run_code', args: { body: "return await write_file({ path: 'n.txt', content: 'x' });" } }] }, { tools: [{ name: 'run_code', args: { body: "return await Bash({ command: 'true' });" } }] });
+  assert.equal(verb.answer, 'verified');
+  assert.match(verb.provider.requests[2].body.messages.filter((message) => message.role === 'user').at(-1).content, /changed file not verified after its last write: n\.txt/);
+});

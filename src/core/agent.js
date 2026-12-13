@@ -93,6 +93,7 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
       contextMessages: () => instructions.contextMessages(),
       afterTools: async (calls, results) => {
         await quarantineFailures(results);
+        calls.forEach((call, index) => run?.observe(call.name, call.input ?? {}, results[index]?.content ?? '', results[index]?.isError === true));
         await run?.step(calls.map((call) => call.name));
         await run?.housekeep();
         return instructions.scopedRules(calls);

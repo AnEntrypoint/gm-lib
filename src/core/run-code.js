@@ -208,11 +208,15 @@ export const createRunCodeTool = (host, siblings, { hostVerbs = HOST_VERBS.map((
         const tool = tools.get(target);
         if (tool) {
           calls += 1;
-          return callTool(tool, args);
+          const text = await callTool(tool, args);
+          run()?.observe(target, args ?? {}, text, false);
+          return text;
         }
         if (allowed.has(target)) {
           calls += 1;
-          return impl[target](args ?? {});
+          const value = await impl[target](args ?? {});
+          run()?.observe(target, args ?? {}, '', false);
+          return value;
         }
         throw new Error(`unknown verb: ${name}`);
       };

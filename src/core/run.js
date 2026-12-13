@@ -1,6 +1,7 @@
 import { createEphemeral } from './ephemeral.js';
 
 export const MAX_FINISH_REFUSALS = 3;
+const WRITE_TOOLS = new Set(['write_file', 'edit_file', 'fs_write', 'fs_copy', 'fs_rename', 'fs_remove']);
 const RUN_ID = /^[A-Za-z0-9._-]{1,128}$/;
 
 export const newRunId = (random = Math.random) => `run-${Date.now().toString(36)}-${random().toString(36).slice(2, 8)}`;
@@ -25,11 +26,13 @@ export const createRun = ({ host, id = newRunId(), task = '' }) => {
   let locked = null;
   let startedAt = 0;
   let steps = 0;
+  const changed = new Set();
   const record = (event) => host.fsOp({ op: 'write', path: logPath, append: true, content: `${JSON.stringify({ seq: ++seq, run: id, ...event })}\n` });
   const blockersOf = async (schema) => {
     const found = rows.filter((row) => !row.done).map((row) => `open row ${row.id} (${row.text})`);
     if (schema !== undefined && locked !== null && schemaHash(schema) !== locked) found.push('the tool surface changed since the run began (schema drift)');
     for (const name of await ephemeral.unmarked()) found.push(`unmarked asset ${name}`);
+    for (const path of changed) found.push(`changed file not verified after its last write: ${path}`);
     return found;
   };
   const run = {
@@ -73,6 +76,7 @@ export const createRun = ({ host, id = newRunId(), task = '' }) => {
     },
     async runAssets() {
       const result = await ephemeral.run();
+      if (result.ok) changed.clear();
       await record({ kind: 'asset-run', pass: result.pass ?? 0, fail: result.fail ?? 0 });
       return result;
     },
@@ -91,6 +95,11 @@ export const createRun = ({ host, id = newRunId(), task = '' }) => {
       refusals += 1;
       await record({ kind: 'finish-refused', refusal: refusals, blockers });
       return `Finish is refused: ${blockers.join('; ')}. Close each open row with row_done, and for each unmarked asset call tdd_clean or add it again with keep set; then answer again.`;
+    },
+    observe(name, input = {}, content = '', isError = false) {
+      if (isError) return;
+      if (WRITE_TOOLS.has(name)) changed.add(String(input.path ?? input.to ?? ''));
+      if (name === 'Bash' && /"exit_code":\s*0/.test(String(content))) changed.clear();
     },
     async step(names) {
       steps += 1;

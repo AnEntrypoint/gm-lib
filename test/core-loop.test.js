@@ -45,6 +45,7 @@ test('a session reads a file, runs a shell command and writes a file on the real
   const steps = [
     { tools: [{ name: 'read_file', args: { path: 'in.txt' } }, { name: 'Bash', args: { command: 'printf shell-ok' } }] },
     { tools: [{ name: 'write_file', args: { path: 'out/result.txt', content: 'done\n' } }] },
+    { tools: [{ name: 'Bash', args: { command: 'cat out/result.txt' } }] },
     { text: 'all three steps finished' },
   ];
   const { session, provider, root } = await sessionFor(t, steps);
@@ -84,7 +85,7 @@ test('ask mode asks before a write and a refusal leaves the file untouched', asy
 });
 
 test('rewind restores the files a turn changed and drops the turn', async (t) => {
-  const steps = [{ tools: [{ name: 'edit_file', args: { path: 'a.txt', old_string: 'one', new_string: 'two' } }] }, { text: 'edited' }];
+  const steps = [{ tools: [{ name: 'edit_file', args: { path: 'a.txt', old_string: 'one', new_string: 'two' } }] }, { tools: [{ name: 'Bash', args: { command: 'cat a.txt' } }] }, { text: 'edited' }];
   const { session, root } = await sessionFor(t, steps);
   writeFileSync(join(root, 'a.txt'), 'one\n');
   await session.prompt('edit a.txt');

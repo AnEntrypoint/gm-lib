@@ -22,6 +22,7 @@ test('gm -p runs one turn against the provider and exits', async (t) => {
   const server = await startProviderServer([
     { tools: [{ name: 'read_file', args: { path: 'in.txt' } }, { name: 'Bash', args: { command: 'echo from-shell' } }] },
     { tools: [{ name: 'write_file', args: { path: 'out.txt', content: 'written by gm\n' } }] },
+    { tools: [{ name: 'Bash', args: { command: 'cat out.txt' } }] },
     { text: 'finished the cli turn' },
   ]);
   t.after(() => server.close());
@@ -40,6 +41,7 @@ test('gm -p under the default surface runs its turn through run_code alone', asy
   writeFileSync(join(dir, 'keys.env'), 'OPENROUTER_API_KEY="cli-secret"\n');
   const server = await startProviderServer([
     { tools: [{ name: 'run_code', args: { body: "const text = String(await read_file({ path: 'in.txt' }));\nawait write_file({ path: 'out.txt', content: text.toUpperCase() });\nreturn 'copied';" } }] },
+    { tools: [{ name: 'run_code', args: { body: "return await Bash({ command: 'cat out.txt' });" } }] },
     { text: 'finished the code turn' },
   ]);
   t.after(() => server.close());
