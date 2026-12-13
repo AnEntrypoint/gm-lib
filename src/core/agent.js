@@ -2,6 +2,7 @@ import { createGmEngine } from './engine.js';
 import { gmSettings, modelLabel, resolveProvider } from './provider.js';
 import { systemPromptFor } from './prompt.js';
 import { createGmHostTools } from './tools.js';
+import { createRunCodeTool } from './run-code.js';
 import { PROFILES, createAgentTool, visibleTools } from './subagent.js';
 import { createInstructionContext } from './instructions.js';
 import { createSessionStore } from './session.js';
@@ -26,7 +27,8 @@ const providerOptions = (settings, model) => ({
 
 const userIndexes = (messages) => messages.flatMap((message, at) => (message.role === 'user' ? [at] : []));
 
-export const createGmSession = async ({ host, settings = gmSettings(), resume = null, onEvent = () => {}, tools, extraTools, profiles, store = createSessionStore(host), interactive = true, permissionMode = 'yolo' } = {}) => {
+export const createGmSession = async ({ host, settings = gmSettings(), resume = null, onEvent = () => {}, tools, extraTools, profiles, store = createSessionStore(host), interactive = true, permissionMode = 'yolo', surface = host?.surface ?? 'code' } = {}) => {
+  if (surface !== 'code' && surface !== 'all') throw new TypeError('surface must be code or all');
   resolveProvider(settings);
   const systemPrompt = systemPromptFor(host);
   const workspace = host?.workspace ?? '/workspace';
@@ -52,11 +54,17 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
   let id = record?.id ?? store.newId();
   const freshInstructions = () => createInstructionContext({ fsOp: host?.fsOp, localState: host?.localState, root: workspace, home: host?.home ?? workspace, runtime: host?.runtime, interactive, permissionMode: permissions.mode });
   let instructions = freshInstructions();
+  const rootRunCode = hostTools.find((tool) => tool.name === 'run_code');
+  const offeredTools = () => {
+    if (surface === 'all' || !rootRunCode) return plan ? visibleTools(PROFILES.plan, hostTools) : hostTools;
+    if (!plan) return [rootRunCode];
+    return [createRunCodeTool(host, () => visibleTools(PROFILES.plan, hostTools), { hostVerbs: PROFILES.plan.hostVerbs })];
+  };
   const build = (messages) => {
     const next = createGmEngine({
       ...engineBase(undefined),
       instructions: plan ? `${systemPrompt}\n\n${PLAN_NOTE}` : systemPrompt,
-      tools: plan ? visibleTools(PROFILES.plan, hostTools) : hostTools,
+      tools: offeredTools(),
       contextMessages: () => instructions.contextMessages(),
       afterTools: (calls) => instructions.scopedRules(calls),
       sessionId: id,

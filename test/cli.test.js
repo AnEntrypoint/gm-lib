@@ -25,12 +25,28 @@ test('gm -p runs one turn against the provider and exits', async (t) => {
     { text: 'finished the cli turn' },
   ]);
   t.after(() => server.close());
-  const { stdout, stderr } = await run(process.execPath, [BIN, '--env-file', join(dir, 'keys.env'), '--base-url', server.url, '-m', 'fake/model', '--trace', '-p', 'do it'], { cwd: dir, env: { PATH: process.env.PATH, HOME: dir } });
+  const { stdout, stderr } = await run(process.execPath, [BIN, '--env-file', join(dir, 'keys.env'), '--base-url', server.url, '-m', 'fake/model', '--surface', 'all', '--trace', '-p', 'do it'], { cwd: dir, env: { PATH: process.env.PATH, HOME: dir } });
   assert.equal(stdout, 'finished the cli turn\n');
   assert.match(stderr, /\[read_file in.txt\]\n\[Bash echo from-shell\]\n\[write_file out.txt\]/);
   assert.equal(readFileSync(join(dir, 'out.txt'), 'utf8'), 'written by gm\n');
   assert.equal(server.requests[0].headers.authorization, 'Bearer cli-secret');
   assert.ok(!stdout.includes('cli-secret') && !stderr.includes('cli-secret'));
+});
+
+test('gm -p under the default surface runs its turn through run_code alone', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gm-lib-cli-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'in.txt'), 'cli input\n');
+  writeFileSync(join(dir, 'keys.env'), 'OPENROUTER_API_KEY="cli-secret"\n');
+  const server = await startProviderServer([
+    { tools: [{ name: 'run_code', args: { body: "const text = String(await gm.read_file({ path: 'in.txt' }));\nawait gm.write_file({ path: 'out.txt', content: text.toUpperCase() });\nreturn 'copied';" } }] },
+    { text: 'finished the code turn' },
+  ]);
+  t.after(() => server.close());
+  const { stdout } = await run(process.execPath, [BIN, '--env-file', join(dir, 'keys.env'), '--base-url', server.url, '-m', 'fake/model', '-p', 'do it'], { cwd: dir, env: { PATH: process.env.PATH, HOME: dir } });
+  assert.equal(stdout, 'finished the code turn\n');
+  assert.match(readFileSync(join(dir, 'out.txt'), 'utf8'), /CLI INPUT/);
+  assert.deepEqual(server.requests[0].body.tools.map((tool) => tool.function.name), ['run_code']);
 });
 
 test('gm reports a bad option and its version', async () => {

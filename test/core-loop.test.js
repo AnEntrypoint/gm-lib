@@ -20,7 +20,7 @@ const sessionFor = async (t, steps, options = {}) => {
   const provider = scriptedProvider(steps);
   const host = createNodeHost({ root, home, fetch: provider.fetch, ...options.host });
   const events = [];
-  const session = await createGmSession({ host, settings: fakeSettings(), interactive: false, onEvent: (event) => events.push(event), ...options.session });
+  const session = await createGmSession({ host, settings: fakeSettings(), interactive: false, surface: 'all', onEvent: (event) => events.push(event), ...options.session });
   t.after(() => session.close());
   return { session, provider, events, root, home, host };
 };
@@ -153,4 +153,30 @@ test('host extra tools reach the model, gate in ask mode and show to read-only s
   assert.equal(toolMessages(provider.requests[1].body)[0].content, `published site from ${root}`);
   const { visibleTools, PROFILES } = await import('../src/index.js');
   assert.deepEqual(visibleTools(PROFILES.explore, session.tools()).map((tool) => tool.name), ['read_file', 'glob_files', 'grep_files', 'Bash', 'host_peek']);
+});
+
+test('the default surface offers run_code alone and its verbs reach every tool', async (t) => {
+  const extraTools = (toolHost) => [defineTool('host_publish', 'publish', { id: { type: 'string' } }, ['id'], async ({ id }) => `published ${id} from ${toolHost.workspace}`, { gatedIn: ['ask'] })];
+  const steps = [
+    { tools: [{ name: 'run_code', args: { body: "const text = await gm.read_file({ path: 'in.txt' });\nconst shell = await gm.Bash({ command: 'printf shell-ok' });\nconst published = await gm.host_publish({ id: 'site' });\nreturn { read: text.includes('alpha'), shell: String(shell).includes('shell-ok'), published };" } }] },
+    { text: 'done' },
+  ];
+  const { session, provider, root } = await sessionFor(t, steps, { host: { extraTools }, session: { surface: 'code' } });
+  writeFileSync(join(root, 'in.txt'), 'alpha line\n');
+  await session.prompt('use the verbs');
+  assert.deepEqual(provider.requests[0].body.tools.map((tool) => tool.function.name), ['run_code']);
+  assert.deepEqual(JSON.parse(toolMessages(provider.requests[1].body)[0].content).value, { read: true, shell: true, published: `published site from ${root}` });
+});
+
+test('plan mode under the default surface offers run_code with only the read verbs', async (t) => {
+  const steps = [
+    { tools: [{ name: 'run_code', args: { body: "try { await gm.write_file({ path: 'x.txt', content: 'y' }); return 'wrote'; } catch (error) { return String(error.message); }" } }] },
+    { text: 'refused' },
+  ];
+  const { session, provider, root } = await sessionFor(t, steps, { session: { surface: 'code' } });
+  session.setPlan(true);
+  await session.prompt('try to write');
+  assert.deepEqual(provider.requests[0].body.tools.map((tool) => tool.function.name), ['run_code']);
+  assert.match(toolMessages(provider.requests[1].body)[0].content, /unknown verb: write_file/);
+  assert.equal(existsSync(join(root, 'x.txt')), false);
 });

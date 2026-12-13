@@ -22,6 +22,7 @@ gm check                             # provider, model, workspace and tools
 | Base URL | `--base-url` | `GM_BASE_URL` | `https://openrouter.ai/api/v1` |
 | Protocol | | `GM_PROTOCOL` | `openai-chat-completions` |
 | Permission mode | `--permission-mode` | | `yolo` (`auto` and `ask` ask before shell or writes) |
+| Tool surface | `--surface` | `surface` (host) | `code`: `run_code` is the only tool offered and every other tool is a verb; `all`: every tool is offered at top level |
 
 Sessions are saved under `~/.gm/projects/<directory>/sessions`. gm never prints the key.
 

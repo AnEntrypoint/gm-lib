@@ -16,6 +16,7 @@ The gm agent extracted from thebird-almostnode (`web/gm-*.js`) so it runs on a N
 - `host.environmentPrompt` is appended to `GM_SYSTEM_PROMPT`; `host.systemPrompt` replaces the base. The thebird text lives in `src/browser/prompt.js`.
 - `host.runtime` fills `<gm-turn-context>` (operating system, shell, git). Without it the browser values are used (`emscripten`, `just-bash`, no git).
 - Extra tools come in through `host.extraTools` (an array, or a function of the tool host that returns one) or the `extraTools` option of `createGmSession`. A tool with `gatedIn: ['ask']` asks before running in that permission mode; a tool with `readOnly: true` is offered to the explore and plan subagents. thebird's `thebird_register`/`thebird_unregister` need `gatedIn: ['ask']`, and `thebird_pane`/`thebird_ports` need `readOnly: true`, to keep their old behaviour.
+- `surface` (`code` or `all`, from `createGmSession({ surface })`, the Node `--surface` flag or `host.surface`) decides what the model is offered. `code` (the default) offers `run_code` alone; every other host tool, extra tool and `Agent` is a verb reached through `gm.<name>(args)`, and permissions still gate each verb. Plan mode offers `run_code` with the read-only profile's verbs. Subagents are always code-only. thebird's tools are verbs under the default surface.
 - `gmSettings(value)` has no global default; the browser adapter's `pageSettings()` reads `window.THEBIRD_GM`, and `runPageTui` passes it to the TUI.
 
 ## Node specifics

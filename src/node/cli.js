@@ -8,6 +8,8 @@ import { createNodeTerminal, runNodeTui } from './terminal.js';
 import { loadNodeSettings } from './settings.js';
 import { runNodePrint } from './print.js';
 
+const SURFACES = ['code', 'all'];
+
 const VERSION = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
 
 export const USAGE = `usage: gm [options] [prompt]
@@ -24,11 +26,12 @@ options:
       --env-file <path>       read OPENROUTER_API_KEY and GM_* settings from a .env file
       --cwd <dir>             workspace directory (default the current directory)
       --permission-mode <m>   ${PERMISSION_MODES.join(', ')} (default yolo)
+      --surface <s>           code: run_code is the only tool offered, every other tool is a run_code verb (default); all: every tool is offered
       --trace                 with -p, print each tool call to stderr
   -v, --version
   -h, --help`;
 
-const VALUED = { '-p': 'print', '--print': 'print', '-r': 'resume', '--resume': 'resume', '-m': 'model', '--model': 'model', '--base-url': 'baseUrl', '--env-file': 'envFile', '--cwd': 'cwd', '--permission-mode': 'permissionMode' };
+const VALUED = { '-p': 'print', '--print': 'print', '-r': 'resume', '--resume': 'resume', '-m': 'model', '--model': 'model', '--base-url': 'baseUrl', '--env-file': 'envFile', '--cwd': 'cwd', '--permission-mode': 'permissionMode', '--surface': 'surface' };
 const FLAGS = { '-c': 'continue', '--continue': 'continue', '--trace': 'trace', '-v': 'version', '--version': 'version', '-h': 'help', '--help': 'help' };
 
 export const parseArgs = (argv) => {
@@ -76,6 +79,11 @@ export const main = async (argv = process.argv.slice(2), { stdin = process.stdin
     stderr.write(`gm: --permission-mode must be one of ${PERMISSION_MODES.join(', ')}\n`);
     return 2;
   }
+  if (options.surface && !SURFACES.includes(options.surface)) {
+    stderr.write(`gm: --surface must be one of ${SURFACES.join(', ')}\n`);
+    return 2;
+  }
+  const hostOptions = { root: options.cwd ?? process.cwd(), env, ...(options.surface ? { surface: options.surface } : {}) };
   const settings = loadNodeSettings({ env, envFile: options.envFile ?? env.GM_ENV_FILE, overrides: { ...(options.model ? { GM_MODEL: options.model } : {}), ...(options.baseUrl ? { GM_BASE_URL: options.baseUrl } : {}) } });
   const resume = options.continue ? 'latest' : options.resume ?? null;
   const root = options.cwd ?? process.cwd();
@@ -88,7 +96,7 @@ export const main = async (argv = process.argv.slice(2), { stdin = process.stdin
     }
     if (!options.print && command === 'check' && options.words.length === 1) {
       const provider = resolveProvider(settings);
-      const session = await createGmSession({ host: createNodeHost({ root, env }), settings, interactive: false });
+      const session = await createGmSession({ host: createNodeHost(hostOptions), settings, interactive: false });
       const names = session.tools().map((tool) => tool.name);
       session.close();
       stdout.write(`gm ready: ${modelLabel(provider)} (${provider.protocol}); key ${settings.apiKey ? 'set' : 'missing'}; workspace ${session.workspace}; tools ${names.join(', ')}\n`);
@@ -100,11 +108,11 @@ export const main = async (argv = process.argv.slice(2), { stdin = process.stdin
         stderr.write(`gm: no prompt given\n${USAGE}\n`);
         return 2;
       }
-      const host = createNodeHost({ root, env });
+      const host = createNodeHost(hostOptions);
       return (await runNodePrint({ host, prompt, settings, resume, trace: options.trace === true, stdout, stderr, ...(options.permissionMode ? { permissionMode: options.permissionMode } : {}) })).exitCode;
     }
     const terminal = createNodeTerminal({ input: stdin, output: stdout });
-    const host = createNodeHost({ root, env, ask: terminal.ask });
+    const host = createNodeHost({ ...hostOptions, ask: terminal.ask });
     return await runNodeTui({ host, terminal, settings, resume, initial: options.words.join(' ').trim(), permissionMode: options.permissionMode });
   } catch (error) {
     if (error?.cancelled) {
