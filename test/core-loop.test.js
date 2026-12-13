@@ -137,3 +137,20 @@ test('a timed-out shell command is stopped and reported', async (t) => {
   assert.ok(Date.now() - started < 10000);
   assert.match(toolMessages(provider.requests[1].body)[0].content, /TimeoutExpired/);
 });
+
+test('host extra tools reach the model, gate in ask mode and show to read-only subagents', async (t) => {
+  const asked = [];
+  const extraTools = (toolHost) => [
+    defineTool('host_publish', 'publish', { id: { type: 'string' } }, ['id'], async ({ id }) => `published ${id} from ${toolHost.workspace}`, { gatedIn: ['ask'] }),
+    defineTool('host_peek', 'peek', {}, [], async () => 'peeked', { idempotent: true, readOnly: true }),
+  ];
+  const steps = [{ tools: [{ name: 'host_publish', args: { id: 'site' } }] }, { text: 'published' }];
+  const { session, provider, root } = await sessionFor(t, steps, { host: { extraTools, ask: async (question) => asked.push(question) && 'y' }, session: { interactive: true, permissionMode: 'ask' } });
+  await session.prompt('publish');
+  const offered = provider.requests[0].body.tools.map((tool) => tool.function.name);
+  assert.ok(offered.includes('host_publish') && offered.includes('host_peek') && offered.includes('Agent'));
+  assert.equal(asked.length, 1);
+  assert.equal(toolMessages(provider.requests[1].body)[0].content, `published site from ${root}`);
+  const { visibleTools, PROFILES } = await import('../src/index.js');
+  assert.deepEqual(visibleTools(PROFILES.explore, session.tools()).map((tool) => tool.name), ['read_file', 'glob_files', 'grep_files', 'Bash', 'host_peek']);
+});

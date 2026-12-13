@@ -13,7 +13,7 @@ export { createBashTool, createAskTool, BASH_DESCRIPTION } from './core/shell-to
 export { createRunCodeTool } from './core/run-code.js';
 export { consoleSink, plainValue, wrapBody, gmModuleId, gmRunId } from './core/code-source.js';
 export { createAgentTool, visibleTools, PROFILES } from './core/subagent.js';
-export { GM_SYSTEM_PROMPT, systemPromptFor } from './core/prompt.js';
+export { GM_SYSTEM_PROMPT, systemPromptFor, gmPromptFor, assertNoHostRefusal } from './core/prompt.js';
 export { publishGmStatus, gmStatus, onGmStatus, gmStatusText } from './core/status.js';
 export { runEvents, createRunEvents, degenerate, rankModels } from './core/run-events.js';
 export { defineTool, object, messageOf } from './core/common.js';

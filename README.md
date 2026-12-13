@@ -47,6 +47,7 @@ A host is a plain object. Only `fsOp` and `bash` are needed for the tools to wor
 | `workspace`, `home`, `sessionDir` | where the agent works, reads global rules, and saves sessions |
 | `environmentPrompt`, `runtime`, `bashDescription` | what the model is told about the host |
 | `runCode(payload, dispatch, signal)` | optional runner for `run_code` bodies |
+| `extraTools` | more tools, or `(host) => tools`; `gatedIn: ['ask']` and `readOnly: true` set how they are gated and shared |
 | `localState()`, `journal(entry)`, `processInfo()`, `version` | optional |
 
 `runGmTui(term, options, host)` draws the TUI on anything with `cols`, `rows` and `write`, and takes keys through `feedGmTui(data)`. `gm-lib/node` wires it to `process.stdin` and `process.stdout`; `gm-lib/browser` wires the page (xterm) host, settings from `window.THEBIRD_GM`, and the thebird prompts.

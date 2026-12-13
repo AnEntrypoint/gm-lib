@@ -33,7 +33,9 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
   const record = resume === null ? null : resume === 'latest' ? await store.latest().then((entry) => (entry ? store.load(entry.id) : null)) : await store.load(resume);
   const permissions = createPermissions({ ask: interactive ? host?.ask : undefined, mode: permissionMode });
   const undo = createUndo((payload) => host.fsOp(payload));
-  const hostTools = tools ?? createGmHostTools(interactive ? host : { ...host, ask: undefined }, extraTools);
+  const toolHost = interactive ? host : { ...host, ask: undefined };
+  const hostExtras = typeof host?.extraTools === 'function' ? host.extraTools(toolHost) : host?.extraTools ?? [];
+  const hostTools = tools ?? createGmHostTools(toolHost, [...hostExtras, ...(extraTools ?? [])]);
   let current = { ...settings };
   const engineBase = (model) => ({ ...providerOptions(current, model), ...(host?.fetch ? { fetch: host.fetch } : {}) });
   let active = null;
