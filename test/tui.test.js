@@ -31,6 +31,7 @@ test('the TUI renders a turn with a tool call to a terminal and exits on /quit',
   await until(() => stripAnsi(screen).includes('answer is here'));
   const plain = stripAnsi(screen);
   assert.match(plain, /show me/);
+  assert.match(plain, /writing Bash arguments/);
   assert.match(plain, /echo rendered/);
   assert.ok(screen.includes('\x1b[1m'));
   feedGmTui('/quit\r');

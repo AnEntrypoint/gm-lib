@@ -47,3 +47,11 @@ test('the packed package installs from its tarball and its bin runs', async (t) 
   const { stdout } = await run(process.execPath, [join(prefix, 'node_modules', 'gm-lib', 'bin', 'gm.js'), '--version'], { cwd: dir });
   assert.match(stdout, /^gm-lib \d+\.\d+\.\d+\n$/);
 });
+
+test('the README states the CLI root default and the single-agent flag, and documents gm mcp', () => {
+  const readme = readFileSync(join(ROOT, 'README.md'), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(readme, /gm -p --scope full "summarize this directory"/);
+  assert.match(readme, /superagent tools/);
+  assert.match(readme, /`gm mcp`/);
+  assert.match(readme, /Verified\./);
+});

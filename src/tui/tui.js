@@ -66,6 +66,7 @@ export async function runGmTui(term, { settings = gmSettings(), resume = null, i
   const transcript = createTranscript({ write, cols, light, root });
   const editor = createEditor({ history: history.load(), cols });
   const startedTools = new Map();
+  const streamingCalls = new Set();
 
   const refreshFiles = () => workspaceFiles(host.fsOp, root).then((files) => editor.setFiles(files), () => {});
 
@@ -124,7 +125,13 @@ export async function runGmTui(term, { settings = gmSettings(), resume = null, i
         runEvents.record({ type: 'warning', text: 'degenerate output: the turn was stopped' });
       }
     } else if (event.type === 'reasoning_delta') transcript.reasoningDelta(event.delta);
-    else if (event.type === 'tool_start') {
+    else if (event.type === 'tool_args_delta') {
+      const key = event.id ?? `index-${event.index}`;
+      if (!streamingCalls.has(key)) {
+        streamingCalls.add(key);
+        transcript.notice('information', `writing ${event.name ?? 'a tool'} arguments`);
+      }
+    } else if (event.type === 'tool_start') {
       startedTools.set(event.id, event.input);
       transcript.toolStart({ id: event.id, name: event.name, input: event.input });
     } else if (event.type === 'tool_end') {

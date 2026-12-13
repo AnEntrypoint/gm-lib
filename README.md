@@ -20,11 +20,11 @@ export OPENROUTER_API_KEY=...        # or keep it in a .env file and pass --env-
 gm check                             # provider, model, key state and the tools offered
 ```
 
-With a key set, these start a session and a one-turn answer:
+The CLI root is a dispatcher by default: `gm` and `gm -p` offer the superagent tools, which start and instruct peer folders, each with its own saved session (see below). For one agent with every tool, pass `--scope full`:
 
 ```console
-$ gm                                 # full-screen session in the current directory
-$ gm -p "summarize this directory"   # one turn: print the answer and exit
+$ gm --scope full                          # full-screen session in the current directory
+$ gm -p --scope full "summarize this directory"   # one turn: print the answer and exit
 ```
 
 gm works in any directory. A directory with no git repository is fine: the runtime facts say `git_worktree: unavailable` and no run fails. The key is read from the environment or the file you pass, and gm never prints it.
@@ -35,7 +35,7 @@ gm works in any directory. A directory with no git repository is fine: the runti
 
 ## How a session works
 
-- By default the model is offered one tool, `run_code`. Every other tool is a verb inside it: `await read_file({ path: 'src/index.js' })`, `await Bash({ command: 'npm test' })`. `--surface all` offers each tool at top level instead.
+- With `--scope full` the model is offered one tool, `run_code`. Every other tool is a verb inside it: `await read_file({ path: 'src/index.js' })`, `await Bash({ command: 'npm test' })`. `--surface all` offers each tool at top level instead.
 - The permission mode decides what asks first: `yolo` (default) runs everything, `auto` asks before shell and code, `ask` also asks before writes.
 - Each turn is saved. `gm -c` continues the latest session in this directory, `gm -r <id>` continues a named one, `gm sessions` lists them. Sessions are kept under `~/.gm/projects/`.
 - Subagents (`Agent`) take a coder, explore or plan profile, and report back to the main session.
@@ -44,7 +44,10 @@ gm works in any directory. A directory with no git repository is fine: the runti
 
 - **Rows.** A turn cannot finish while a row it opened is still open. `row_add({ text })` opens one and `row_done({ id })` closes it; the refusal names each open row.
 - **Test area.** `tdd_begin`, `tdd_add({ name, body, keep })`, `tdd_run` and `tdd_clean` work in `work/ephemeral/<run>/`, which is added to `.gitignore`. A turn cannot finish while an unmarked file is left there, and the refusal names it.
-- **Run log.** Every turn appends its events to a JSON-lines file under `~/.gm/projects/<dir>/sessions/runs/`: the task, rows, refusals, quarantined items, cleanup and the final answer, which is the turn's witness.
+- **Verified.** A changed file must have a green check after its last write: a Bash call that exits 0, or a passing test run. The turn cannot finish while a changed file is unverified, and the refusal names it.
+- **Orphans.** When the run ends, any process its Bash calls left running is stopped by its pid, and the stop is logged.
+- **Audit prompt.** Every session runs under the audit prompt; `host.auditor = false` turns it off.
+- **Run log.** Every turn appends its events to a JSON-lines file under `~/.gm/projects/<dir>/sessions/runs/`: the task, steps, rows, refusals, quarantined items, the settled test area, stopped orphans and the final answer, which is the turn's witness.
 - **Quarantine.** A failed argument or a failed batch item is recorded by name, and the other items still complete.
 - **Housekeeping.** An empty test area is removed after each step, and the removal is logged.
 
