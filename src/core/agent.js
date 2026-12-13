@@ -140,6 +140,7 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
       try {
         for await (const event of turn) {
           if (event.type === 'tool_start') publishGmStatus({ activity: event.name });
+          else if (event.type === 'tool_args_delta') publishGmStatus({ activity: `writing ${event.name ?? 'arguments'}` });
           onEvent(event);
           yield event;
         }

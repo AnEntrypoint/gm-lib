@@ -1,5 +1,6 @@
 import { callModel, resolveProvider } from './provider.js';
 import { escapeCarried } from './tool-args.js';
+import { schemaProblems } from './schema.js';
 
 const MAX_MODEL_TURNS = 200;
 const MAX_TOOL_RESULT_CHARS = 200000;
@@ -200,6 +201,9 @@ export const createGmEngine = (options = {}) => {
         isError = true;
       } else if (invalid !== undefined) {
         content = `${call.name} arguments must be valid JSON`;
+        isError = true;
+      } else if (schemaProblems(tool.inputSchema, call.input ?? {}).length > 0) {
+        content = `${call.name} arguments are invalid: ${schemaProblems(tool.inputSchema, call.input ?? {}).map((problem) => `field "${problem.field}" ${problem.reason}`).join('; ')}`;
         isError = true;
       } else {
         try {
