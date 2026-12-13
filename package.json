@@ -10,6 +10,7 @@
     ".": "./src/index.js",
     "./node": "./src/node/index.js",
     "./browser": "./src/browser/index.js",
+    "./browser-core": "./src/browser/core.js",
     "./package.json": "./package.json"
   },
   "files": [
@@ -30,5 +31,6 @@
   "license": "MIT",
   "devDependencies": {
     "acorn": "^8.19.0"
-  }
+  },
+  "sideEffects": false
 }

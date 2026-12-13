@@ -103,6 +103,13 @@ Usage: `inputTokens` excludes cached input, which is reported as `cacheReadToken
 
 `verifyClaim({ claim, checkers, refuteAt, minValid, check })` in `src/core/verify.js` runs the checkers (`check({ claim, index })` returns `refuted` or `holds`; a throw casts no vote). Two refutations kill the claim; fewer than two valid votes leave it unverified; otherwise it is verified. The run_code verb `gm.verify_claim({ claim, checkers })` runs the checkers as explore subagents at once (`CHECKER <n>` in each prompt; a checker that errors casts no vote), then applies `verifyClaim`. The library function takes any `check` the host supplies.
 
+## Relayed from thebird
+
+- `fs_read` returns the bare base64 string, not `{ base64 }`. This is the reply-shape rule (a verb returns its value alone), and consumers read the string.
+- A wrong argument type returns `{ ok: false, code: 'EINVAL', error: 'field "x" must be a string' }` as the verb's value. That is the schema check; the body continues.
+- `createGmSession` offers `run_code` alone unless the host sets `surface: 'all'`. thebird's page sets it.
+- `gm-lib/browser-core` (`src/browser/core.js`) is the browser surface without the TUI; `package.json` declares `sideEffects: false`. `gm-lib/browser` is unchanged.
+
 ## Install witness
 
 `npm install --prefix <scratch> github:AnEntrypoint/gm-lib` installed the package from `main` (one package added), and `<scratch>/node_modules/.bin/gm --version` printed `gm-lib 0.1.0`. It needs network, so the suite does not run it; `test/readme.test.js` checks the packed tarball instead.
