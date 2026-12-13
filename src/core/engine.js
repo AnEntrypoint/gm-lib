@@ -168,7 +168,7 @@ export const createGmEngine = (options = {}) => {
           if (turn.steers.length === 0) {
             const notice = typeof options.beforeEnd === 'function' ? await options.beforeEnd() : '';
             if (!notice) break;
-            messages.push({ role: 'user', content: notice });
+            messages.push({ role: 'user', content: notice, refusal: true });
           }
           continue;
         }

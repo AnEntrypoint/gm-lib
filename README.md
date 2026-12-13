@@ -44,7 +44,7 @@ gm works in any directory. A directory with no git repository is fine: the runti
 
 - **Rows.** A turn cannot finish while a row it opened is still open. `row_add({ text })` opens one and `row_done({ id })` closes it; the refusal names each open row.
 - **Test area.** `tdd_begin`, `tdd_add({ name, body, keep })`, `tdd_run` and `tdd_clean` work in `work/ephemeral/<run>/`, which is added to `.gitignore`. A turn cannot finish while an unmarked file is left there, and the refusal names it.
-- **Verified.** A changed file must have a green check after its last write: a Bash call that exits 0, or a passing test run. The turn cannot finish while a changed file is unverified, and the refusal names it.
+- **Verified.** A changed file must have a green check after its last write: a Bash call whose result carries `"exit_code":0` (the format of the Bash tool's result), or a passing test run. The turn cannot finish while a changed file is unverified, and the refusal names it.
 - **Orphans.** When the run ends, any process its Bash calls left running is stopped by its pid, and the stop is logged.
 - **Audit prompt.** Every session runs under the audit prompt; `host.auditor = false` turns it off.
 - **Run log.** Every turn appends its events to a JSON-lines file under `~/.gm/projects/<dir>/sessions/runs/`: the task, steps, rows, refusals, quarantined items, the settled test area, stopped orphans and the final answer, which is the turn's witness.

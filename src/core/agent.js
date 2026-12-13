@@ -32,7 +32,7 @@ const providerOptions = (settings, model) => ({
 
 const contextTokensOf = (usage) => (usage?.inputTokens === undefined ? undefined : usage.inputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0));
 
-const userIndexes = (messages) => messages.flatMap((message, at) => (message.role === 'user' ? [at] : []));
+const userIndexes = (messages) => messages.flatMap((message, at) => (message.role === 'user' && message.refusal !== true ? [at] : []));
 
 const superagentToolsOf = (host) => {
   if (typeof host?.superagentTools !== 'function') throw new Error('scope superagent needs a host that offers superagent tools');
