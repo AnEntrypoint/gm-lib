@@ -204,7 +204,10 @@ const readChat = async (events, onDelta) => {
       const slot = partial[call.index ?? 0] ??= { id: '', name: '', arguments: '' };
       if (call.id) slot.id = call.id;
       if (call.function?.name) slot.name += call.function.name;
-      if (call.function?.arguments) slot.arguments += call.function.arguments;
+      if (call.function?.arguments) {
+        slot.arguments += call.function.arguments;
+        onDelta({ type: 'tool_args_delta', index: call.index ?? 0, name: slot.name, delta: call.function.arguments });
+      }
     }
     if (choice.finish_reason) out.finishReason = choice.finish_reason;
   }
@@ -231,7 +234,10 @@ const readMessages = async (events, onDelta) => {
         out.text += delta.text;
         onDelta({ type: 'text_delta', delta: delta.text });
       } else if (delta.type === 'thinking_delta') onDelta({ type: 'reasoning_delta', delta: delta.thinking });
-      else if (delta.type === 'input_json_delta' && blocks[event.index]) blocks[event.index].json += delta.partial_json;
+      else if (delta.type === 'input_json_delta' && blocks[event.index]) {
+        blocks[event.index].json += delta.partial_json;
+        onDelta({ type: 'tool_args_delta', index: event.index, name: blocks[event.index].name, delta: delta.partial_json });
+      }
     } else if (event.type === 'message_delta') {
       if (event.delta?.stop_reason) out.finishReason = event.delta.stop_reason;
       out.usage = { ...out.usage, ...usageOf(event.usage) };

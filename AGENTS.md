@@ -90,6 +90,10 @@ A turn is a run (`src/core/run.js`). It opens with `begin` (which locks a hash o
 - The root's `cycle` tool is an addition to the six named in the spec: the orchestrate rules begin with the one-call state read, so the root needs it.
 - Nothing under `src` names the other dispatcher; `test/superagent.test.js` checks it.
 
+## Provider events
+
+A model's tool-call arguments stream as `tool_args_delta` events (`{ name, index, delta }`), one per chunk the provider sends, before the `tool_start` that carries the parsed input. The chunks join to the full JSON arguments. A key-limit refusal (402, or a 403 that names a limit) moves to the next model at once; a 429 or a 5xx is retried on the same model with a bounded wait. Auto ranks the callable models and, for a key with no credit, uses free models that offer tools only. `test/provider.test.js` witnesses each path.
+
 ## Rules
 
 - No comments in code; explanations go here.

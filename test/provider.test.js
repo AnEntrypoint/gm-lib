@@ -1,0 +1,57 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { callModel, createGmEngine, defineTool, resolveProvider } from '../src/index.js';
+import { fakeSettings, scriptedProvider } from './support/fake-provider.js';
+
+const echo = defineTool('echo', 'echo a word', { word: { type: 'string' } }, ['word'], async ({ word }) => `echo:${word}`, { idempotent: true });
+const message = [{ role: 'user', content: 'hi' }];
+
+test('tool arguments stream as one event per chunk, and the chunks join to the full arguments', async () => {
+  const provider = scriptedProvider([{ tools: [{ name: 'echo', args: { word: 'hi' } }] }, { text: 'done' }]);
+  const engine = createGmEngine({ model: 'fake/model', provider: { name: 'fake', baseUrl: 'https://fake.invalid/v1' }, apiKey: 'k', tools: [echo], fetch: provider.fetch });
+  const turn = engine.prompt('go');
+  const deltas = [];
+  for await (const event of turn) if (event.type === 'tool_args_delta') deltas.push(event);
+  await turn.result;
+  assert.ok(deltas.length >= 2);
+  assert.deepEqual([...new Set(deltas.map((event) => event.name))], ['echo']);
+  assert.equal(deltas.map((event) => event.delta).join(''), '{"word":"hi"}');
+});
+
+test('a key-limit refusal moves to the next model at once, and each request names its model', async () => {
+  const provider = scriptedProvider([{ status: 403, error: 'Key limit exceeded (total limit)' }, { text: 'answer from two' }]);
+  const events = [];
+  const result = await callModel({ provider: resolveProvider(fakeSettings({ model: 'vendor/one', fallbacks: ['vendor/two'] })), apiKey: 'k', system: '', messages: message, tools: [], fetch: provider.fetch, onEvent: (event) => events.push(event) });
+  assert.equal(result.text, 'answer from two');
+  assert.deepEqual(provider.requests.map((request) => request.body.model), ['vendor/one', 'vendor/two']);
+  assert.deepEqual(events.filter((event) => event.type === 'transport.fallback').map((event) => [event.from, event.to]), [['vendor/one', 'vendor/two']]);
+});
+
+test('a 429 is retried on the same model and is not treated as a refusal', async () => {
+  const provider = scriptedProvider([{ status: 429, error: 'slow down' }, { text: 'after retry' }]);
+  const events = [];
+  const result = await callModel({ provider: resolveProvider(fakeSettings({ model: 'vendor/one', fallbacks: ['vendor/two'] })), apiKey: 'k', system: '', messages: message, tools: [], fetch: provider.fetch, onEvent: (event) => events.push(event) });
+  assert.equal(result.text, 'after retry');
+  assert.deepEqual(provider.requests.map((request) => request.body.model), ['vendor/one', 'vendor/one']);
+  assert.equal(events.filter((event) => event.type === 'transport.fallback').length, 0);
+  assert.equal(events.filter((event) => event.type === 'transport.retry').length, 1);
+});
+
+test('auto with a key that has no credit calls only free models that offer tools', async () => {
+  const chat = scriptedProvider([{ text: 'free answer' }]);
+  const listed = { data: [
+    { id: 'vendor/paid-big', pricing: { prompt: '0.00001', completion: '0.00002' }, supported_parameters: ['tools'] },
+    { id: 'vendor/free-tools:free', pricing: { prompt: '0', completion: '0' }, supported_parameters: ['tools'] },
+    { id: 'vendor/free-chat:free', pricing: { prompt: '0', completion: '0' }, supported_parameters: ['messages'] },
+  ] };
+  const fetch = async (url, init) => {
+    if (String(url).endsWith('/key')) return Response.json({ data: { is_free_tier: true, limit_remaining: 0 } });
+    if (String(url).endsWith('/models')) return Response.json(listed);
+    return chat.fetch(url, init);
+  };
+  const events = [];
+  const result = await callModel({ provider: resolveProvider(fakeSettings({ model: 'auto', baseUrl: 'https://fake.invalid/v1' })), apiKey: 'k', system: '', messages: message, tools: [], fetch, onEvent: (event) => events.push(event) });
+  assert.equal(result.text, 'free answer');
+  assert.deepEqual(chat.requests.map((request) => request.body.model), ['vendor/free-tools:free']);
+  assert.match(events.find((event) => event.type === 'model.selected').reason, /free models only/);
+});
