@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { parseArgs } from '../src/node/cli.js';
-import { parseEnvFile } from '../src/node/settings.js';
+import { loadNodeSettings, parseEnvFile } from '../src/node/settings.js';
+import { gmSettings } from '../src/index.js';
 import { startProviderServer } from './support/fake-provider.js';
 
 const run = promisify(execFile);
@@ -42,4 +43,7 @@ test('arguments and .env files parse', () => {
   assert.deepEqual(parseArgs(['-p', 'hello world', '-c']), { words: ['hello world'], print: true, continue: true });
   assert.deepEqual(parseArgs(['--model=x/y', 'fix', 'it']), { words: ['fix', 'it'], model: 'x/y' });
   assert.deepEqual(parseEnvFile('A=1\nexport B="two"\n# c\nC=3 # note\n'), { A: '1', B: 'two', C: '3' });
+  const settings = loadNodeSettings({ env: { OPENROUTER_API_KEY: 'k', GM_FALLBACK_MODELS: 'a/b, c/d' } });
+  assert.deepEqual(gmSettings(settings), settings);
+  assert.deepEqual([settings.providerName, settings.model, settings.baseUrl, settings.fallbacks], ['openrouter', 'auto', 'https://openrouter.ai/api/v1', ['a/b', 'c/d']]);
 });

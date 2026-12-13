@@ -24,13 +24,13 @@ export const gmSettings = (value = {}) => {
     apiKey: text('apiKey'),
     model: text('model'),
     provider,
-    providerName: provider ? provider.name : text('provider'),
+    providerName: provider ? provider.name : text('provider') || text('providerName'),
     baseUrl: provider ? provider.baseUrl ?? '' : text('baseUrl'),
     protocol: provider?.protocol ?? (text('protocol') || 'openai-chat-completions'),
-    models: provider?.models ?? {},
+    models: provider?.models ?? source.models ?? {},
     effort: text('effort') || (source.thinking && source.thinking !== 'off' ? String(source.thinking) : 'default'),
     sessionDir: source.sessionDir,
-    fallbacks: text('fallbackModels').split(',').map((item) => item.trim()).filter(Boolean),
+    fallbacks: Array.isArray(source.fallbacks) ? source.fallbacks : text('fallbackModels').split(',').map((item) => item.trim()).filter(Boolean),
   };
 };
 
