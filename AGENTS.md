@@ -85,6 +85,7 @@ A turn is a run (`src/core/run.js`). It opens with `begin` (which locks a hash o
 
 `gm superagent` is the native dispatch layer, in `src/node/superagent.js`. It keeps a registry of peers in `~/.gm/superagent/peers.json` (a peer is a project folder and its saved session), a journal per peer under `journal/`, and a busy lock under `busy/` while a turn runs.
 
+- A peer's `gm -p` child gets the root's `--env-file` (as an absolute `GM_ENV_FILE`), `-m` and `--base-url` through its environment (`peerEnvironment`, `src/node/settings.js`); before, a root started with `--env-file` left its peers without a key and they failed with HTTP 401 (found by `scripts/witness-live.mjs`, 2026-12-14).
 - `start <name> <dir>` registers a peer. The first `instruct` starts its session with `--session <id>`; every later one resumes it with `-r`. A missing saved session is refused with exit 4 and no session is written (`createGmSession` refuses a missing `resume` id too).
 - `instruct <name> <prompt>` runs one turn as a child `gm -p` in the peer folder and records the reply in the journal. A busy peer is refused (exit 3); `stop <name>` kills the turn's process group.
 - `cycle` reads the peers, the gate tickets, `specs/*.md`, the queue files `specs/queue/<peer>.md` (numbered lines) and `specs/decisions.md` (lines `- D<n> ...`), and the host memory, in one call. `decisions` lists the ledger.

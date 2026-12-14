@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { parseArgs } from '../src/node/cli.js';
-import { loadNodeSettings, parseEnvFile } from '../src/node/settings.js';
+import { loadNodeSettings, parseEnvFile, peerEnvironment } from '../src/node/settings.js';
 import { gmSettings } from '../src/index.js';
 import { startProviderServer } from './support/fake-provider.js';
 
@@ -73,4 +73,10 @@ test('arguments and .env files parse', () => {
   const settings = loadNodeSettings({ env: { OPENROUTER_API_KEY: 'k', GM_FALLBACK_MODELS: 'a/b, c/d' } });
   assert.deepEqual(gmSettings(settings), settings);
   assert.deepEqual([settings.providerName, settings.model, settings.baseUrl, settings.fallbacks], ['openrouter', 'auto', 'https://openrouter.ai/api/v1', ['a/b', 'c/d']]);
+});
+
+test('superagent peers inherit the root run\'s env file, model and base url', () => {
+  const env = peerEnvironment({ PATH: '/bin' }, { envFile: 'keys.env', model: 'm/x', baseUrl: 'http://h/v1' }, '/work');
+  assert.deepEqual(env, { PATH: '/bin', GM_ENV_FILE: '/work/keys.env', GM_MODEL: 'm/x', GM_BASE_URL: 'http://h/v1' });
+  assert.deepEqual(peerEnvironment({ PATH: '/bin' }, {}), { PATH: '/bin' });
 });
