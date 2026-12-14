@@ -1,6 +1,6 @@
 export { createGmSession, lastAssistantText } from './core/agent.js';
 export { createGmEngine } from './core/engine.js';
-export { EFFORTS, gmSettings, resolveProvider, modelLabel, requestBody, callModel, budgetOf, parseResetMs } from './core/provider.js';
+export { EFFORTS, gmSettings, resolveProvider, modelLabel, requestBody, callModel, usageOf, budgetOf, parseResetMs } from './core/provider.js';
 export { createSessionStore, sessionDirOf, newId, validateSessionId } from './core/session.js';
 export { createPermissions, PERMISSION_MODES } from './core/permissions.js';
 export { createUndo, unifiedDiff } from './core/undo.js';
@@ -30,3 +30,4 @@ export { createGm } from './core/sdk.js';
 export { posix } from './core/posix.js';
 export { verifyClaim, VERDICTS } from './core/verify.js';
 export { mcpServer } from './core/mcp-server.js';
+export { JsonSchemaError, assertSupportedJsonSchema, assertObjectJsonSchema, validateJsonSchemaValue, jsonSchemaIssues, jsonSchemaToTs, renderToolsSdk, jsonSchemaToPy, renderToolsSdkPy, schemaProblems } from './core/schema-entry.js';

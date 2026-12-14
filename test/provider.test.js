@@ -55,3 +55,16 @@ test('auto with a key that has no credit calls only free models that offer tools
   assert.deepEqual(chat.requests.map((request) => request.body.model), ['vendor/free-tools:free']);
   assert.match(events.find((event) => event.type === 'model.selected').reason, /free models only/);
 });
+
+test('parallel callers on auto share one model discovery', async () => {
+  const chat = scriptedProvider([{ text: 'a' }, { text: 'b' }, { text: 'c' }]);
+  const hits = { key: 0, models: 0 };
+  const fetch = async (url, init) => {
+    if (String(url).endsWith('/key')) { hits.key += 1; return Response.json({ data: { limit_remaining: 10 } }); }
+    if (String(url).endsWith('/models')) { hits.models += 1; return Response.json({ data: [{ id: 'vendor/model-a', pricing: { prompt: '1', completion: '1' }, supported_parameters: ['tools'] }] }); }
+    return chat.fetch(url, init);
+  };
+  const provider = resolveProvider(fakeSettings({ model: 'auto', baseUrl: 'https://shared-discovery.invalid/v1' }));
+  await Promise.all([1, 2, 3].map(() => callModel({ provider, apiKey: 'shared-discovery', system: '', messages: message, tools: [], fetch, onEvent() {} })));
+  assert.deepEqual(hits, { key: 1, models: 1 });
+});

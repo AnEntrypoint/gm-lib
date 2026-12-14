@@ -5,12 +5,8 @@ import { createGmSession } from '../core/agent.js';
 import { modelLabel, resolveProvider } from '../core/provider.js';
 import { PERMISSION_MODES } from '../core/permissions.js';
 import { createNodeHost } from './host.js';
-import { createNodeTerminal, runNodeTui } from './terminal.js';
 import { loadNodeSettings, peerEnvironment } from './settings.js';
 import { runNodePrint } from './print.js';
-import { runGateCommand } from './gate.js';
-import { runEventsWatch } from './watch.js';
-import { runMcpServer } from './mcp.js';
 import { createSuperagent, createSuperagentTools, runSuperagentCommand } from './superagent.js';
 
 const SURFACES = ['code', 'all'];
@@ -76,8 +72,8 @@ const readStdin = async (stdin) => {
 };
 
 export const main = async (argv = process.argv.slice(2), { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr, env = process.env } = {}) => {
-  if (argv[0] === 'gate') return runGateCommand(argv.slice(1), { root: process.cwd(), home: homedir(), env, stdout, stderr });
-  if (argv[0] === 'mcp') return runMcpServer({ root: process.cwd(), home: homedir(), env, input: stdin, output: stdout });
+  if (argv[0] === 'gate') return (await import('./gate.js')).runGateCommand(argv.slice(1), { root: process.cwd(), home: homedir(), env, stdout, stderr });
+  if (argv[0] === 'mcp') return (await import('./mcp.js')).runMcpServer({ root: process.cwd(), home: homedir(), env, input: stdin, output: stdout });
   if (argv[0] === 'superagent') return runSuperagentCommand(argv.slice(1), { root: process.cwd(), home: homedir(), env, stdout, stderr });
   let options;
   try {
@@ -123,7 +119,7 @@ export const main = async (argv = process.argv.slice(2), { stdin = process.stdin
       return 0;
     }
     if (!options.print && command === 'events' && options.words.length === 2 && options.words[1] === 'watch') {
-      return await runEventsWatch({ host: createNodeHost({ ...hostOptions, scope: options.scope ?? 'full' }), settings, once: options.once === true, stdout, stderr });
+      return await (await import('./watch.js')).runEventsWatch({ host: createNodeHost({ ...hostOptions, scope: options.scope ?? 'full' }), settings, once: options.once === true, stdout, stderr });
     }
     if (!options.print && command === 'check' && options.words.length === 1) {
       const provider = resolveProvider(settings);
@@ -142,6 +138,7 @@ export const main = async (argv = process.argv.slice(2), { stdin = process.stdin
       const host = createNodeHost(hostOptions);
       return (await runNodePrint({ host, prompt, settings, resume, trace: options.trace === true, sessionId: options.sessionId ?? null, stdout, stderr, ...(options.permissionMode ? { permissionMode: options.permissionMode } : {}) })).exitCode;
     }
+    const { createNodeTerminal, runNodeTui } = await import('./terminal.js');
     const terminal = createNodeTerminal({ input: stdin, output: stdout });
     const host = createNodeHost({ ...hostOptions, ask: terminal.ask });
     return await runNodeTui({ host, terminal, settings, resume, initial: options.words.join(' ').trim(), permissionMode: options.permissionMode });

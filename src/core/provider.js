@@ -32,6 +32,7 @@ export const gmSettings = (value = {}) => {
     models: provider?.models ?? source.models ?? {},
     effort: text('effort') || (source.thinking && source.thinking !== 'off' ? String(source.thinking) : 'default'),
     sessionDir: source.sessionDir,
+    ...(source.retry && typeof source.retry === 'object' ? { retry: source.retry } : {}),
     fallbacks: Array.isArray(source.fallbacks) ? source.fallbacks : text('fallbackModels').split(',').map((item) => item.trim()).filter(Boolean),
   };
 };
@@ -177,7 +178,7 @@ async function* sseEvents(body, signal) {
 
 const FINISH = { stop: 'end_turn', tool_calls: 'end_turn', function_call: 'end_turn', length: 'max_output_tokens', content_filter: 'refused', end_turn: 'end_turn', tool_use: 'end_turn', max_tokens: 'max_output_tokens', refusal: 'refused', stop_sequence: 'end_turn' };
 
-const usageOf = (raw) => {
+export const usageOf = (raw) => {
   if (!raw) return {};
   const openai = raw.prompt_tokens !== undefined;
   const cacheReadTokens = raw.prompt_tokens_details?.cached_tokens ?? raw.cache_read_input_tokens;
@@ -324,9 +325,7 @@ const isFreeModel = (model) => model.id.endsWith(':free') || (Number(model.prici
 
 const callable = (models, paid) => models.filter((model) => (paid || isFreeModel(model)) && (!Array.isArray(model.supported_parameters) || model.supported_parameters.includes('tools')));
 
-const rankedModels = async ({ provider, apiKey, transport, onEvent, signal }) => {
-  const known = chosenByEndpoint.get(provider.endpoint + '|' + apiKey);
-  if (known) return known;
+const discoverModels = async ({ provider, apiKey, transport, onEvent, signal }) => {
   const base = provider.endpoint.replace(/\/(chat\/completions|messages)$/, '');
   const headers = requestHeaders(provider, apiKey);
   const keyResponse = await transport(base + '/key', { method: 'GET', headers, signal }).catch(() => null);
@@ -345,10 +344,19 @@ const rankedModels = async ({ provider, apiKey, transport, onEvent, signal }) =>
   const pool = callable(models, paid);
   if (pool.length === 0) throw new Error(`${provider.name} lists no model this key can call (it has no credit and no free model offers tools)`);
   const ranked = rankModels(pool.map((model) => model.id)).slice(0, AUTO_CANDIDATES);
-  chosenByEndpoint.set(provider.endpoint + '|' + apiKey, ranked);
   const why = paid ? 'the key can pay' : 'the key has no credit, so free models only';
   onEvent({ type: 'model.selected', model: ranked[0], reason: `strongest of ${pool.length} callable models (${why}; ${models.length} listed)`, timestamp: performance.now() });
   return ranked;
+};
+
+const rankedModels = (options) => {
+  const key = options.provider.endpoint + '|' + options.apiKey;
+  if (!chosenByEndpoint.has(key)) {
+    const pending = discoverModels({ ...options, signal: undefined });
+    chosenByEndpoint.set(key, pending);
+    pending.catch(() => chosenByEndpoint.delete(key));
+  }
+  return chosenByEndpoint.get(key);
 };
 
 const attemptModel = async ({ provider, apiKey, system, messages, tools, effort, transport, signal, onDelta, onEvent }) => {

@@ -40,6 +40,13 @@ test('a timer subscription fires exactly on its interval and again one interval 
   assert.equal(calls.prompt.length, 2);
 });
 
+test('events_list reports a pending timer as armed', async (t) => {
+  const { root, home } = sandbox(t);
+  const bus = busAt(createNodeHost({ root, home }), { now: 1000000 }, recorder().actions);
+  await bus.on({ source: 'timer', every: '10m', action: { type: 'notify', message: 'tick' } });
+  assert.deepEqual((await bus.list()).map((sub) => [sub.source, sub.armed, sub.nextAt]), [['timer', true, 1600000]]);
+});
+
 test('an at timer fires once and is removed; an at in the past still fires on the next tick', async (t) => {
   const { root, home } = sandbox(t);
   const clock = { now: Date.parse('2026-12-13T10:00:00Z') };

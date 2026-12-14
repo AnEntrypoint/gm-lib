@@ -142,7 +142,7 @@ export const createEventBus = ({ host, path, actions = {}, limits = {}, now = ()
     },
     async list() {
       await load();
-      return [...subs.values()];
+      return [...subs.values()].map((sub) => ({ ...sub, armed: sub.source === 'idle' ? sub.armed : sub.nextAt !== null }));
     },
     async tick(time = now()) {
       if (ticking) return [];
@@ -232,5 +232,5 @@ export const eventTools = (bus, registry, { owner = () => null } = {}) => [
   }),
   defineTool('events_sources', 'List the event sources registered now, with their fields and an example.', {}, [], async () => registry.list().map(({ name, description, fields, example }) => ({ name, description, fields, example })), { idempotent: true }),
   defineTool('events_off', 'Cancel an event subscription by id.', { id: { type: 'string' } }, ['id'], async ({ id }) => ({ removed: await bus.off(id) }), { idempotent: true }),
-  defineTool('events_list', 'List the event subscriptions with their source, action, fire count and next time.', {}, [], async () => bus.list(), { idempotent: true }),
+  defineTool('events_list', 'List the event subscriptions with their source, action, fire count, next time and armed (a timer is armed while it has a next time; an idle subscription is armed until it fires).', {}, [], async () => bus.list(), { idempotent: true }),
 ];

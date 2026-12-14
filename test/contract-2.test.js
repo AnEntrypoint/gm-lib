@@ -74,3 +74,15 @@ test('edit_file takes the gm names old, new and replaceAll as aliases', async (t
   assert.equal(readFileSync(join(dir, 'note.txt'), 'utf8'), 'alpha gamma gamma');
   await assert.rejects(edit.execute({ path: 'note.txt', new: 'x' }, {}), /old_string/);
 });
+
+test('the unchanged-read note is kept per conversation, so a subagent reading what its parent read gets the content', async (t) => {
+  const { createFileTools } = await import('../src/index.js');
+  const dir = mkdtempSync(join(tmpdir(), 'gm-lib-read-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { createNodeHost } = await import('../src/node/index.js');
+  const read = createFileTools(createNodeHost({ root: dir, home: dir })).find((tool) => tool.name === 'read_file');
+  writeFileSync(join(dir, 'note.txt'), 'alpha');
+  assert.match(await read.execute({ path: 'note.txt' }, { sessionId: 'parent', step: 1 }), /alpha/);
+  assert.match(await read.execute({ path: 'note.txt' }, { sessionId: 'parent', step: 2 }), /unchanged since your last read/);
+  assert.match(await read.execute({ path: 'note.txt' }, { sessionId: 'child', step: 1 }), /alpha/);
+});
