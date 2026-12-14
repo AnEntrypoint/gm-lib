@@ -127,7 +127,7 @@ Usage: `inputTokens` excludes cached input, which is reported as `cacheReadToken
 
 ## Scheduler
 
-`src/core/schedule.js`: the schedule verbs are a layer over the bus, so a scheduled follow-up is an interval or event subscription with a prompt action. `schedule_add({ every: '10m', prompt })` fires on an interval (`30s`, `10m`, `2h`; at least one second); `schedule_add({ event: { type, match }, prompt })` fires on each `session.schedule.emit({ type, value })` whose value contains `match`. `schedule_list()` and `schedule_remove({ id })` manage the jobs. A due job runs as a new turn, or steers the running one, wrapped in `<scheduled-follow-up job reason>`. A one-second timer, unref'd and cleared on close, runs due jobs; `session.schedule.tick(time)` runs them on demand. Witness: `test/schedule.test.js`.
+`src/core/schedule.js`: the schedule verbs are a layer over the bus, so a scheduled follow-up is an interval or event subscription with a prompt action. `schedule_add({ every: '10m', prompt })` fires on an interval (`30s`, `10m`, `2h`, `7d`, `2w`; at least one second); `schedule_add({ event: { type, match }, prompt })` fires on each `session.schedule.emit({ type, value })` whose value contains `match`. `schedule_list()` and `schedule_remove({ id })` manage the jobs. A due job runs as a new turn, or steers the running one, wrapped in `<scheduled-follow-up job reason>`. A one-second timer, unref'd and cleared on close, runs due jobs; `session.schedule.tick(time)` runs them on demand. Witness: `test/schedule.test.js`.
 
 ## Older sessions
 
