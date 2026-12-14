@@ -12,6 +12,7 @@
     "./browser": "./src/browser/index.js",
     "./browser-core": "./src/browser/core.js",
     "./testing": "./src/testing/fake-provider.js",
+    "./schema": "./src/core/schema-entry.js",
     "./package.json": "./package.json"
   },
   "files": [

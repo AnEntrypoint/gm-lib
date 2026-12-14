@@ -30,3 +30,4 @@ export { createGm } from './core/sdk.js';
 export { posix } from './core/posix.js';
 export { verifyClaim, VERDICTS } from './core/verify.js';
 export { mcpServer } from './core/mcp-server.js';
+export { JsonSchemaError, assertSupportedJsonSchema, assertObjectJsonSchema, validateJsonSchemaValue, jsonSchemaIssues, jsonSchemaToTs, renderToolsSdk, jsonSchemaToPy, renderToolsSdkPy, schemaProblems } from './core/schema-entry.js';

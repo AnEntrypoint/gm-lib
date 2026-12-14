@@ -96,6 +96,12 @@ A turn is a run (`src/core/run.js`). It opens with `begin` (which locks a hash o
 - `reconcile` compares the `D<n>` numbers cited in the queue and spec files with `specs/decisions.md`: cited but missing, cited and waiting, and ledger lines nothing cites.
 - Nothing under `src` names the other dispatcher; `test/superagent.test.js` checks it.
 
+## JSON schema
+
+`src/core/json-schema.js`, `ts-types.js` and `py-types.js` are ported from Freddie's `core/tools` (zero dependencies, no `node:`, a plain `Error` subclass `JsonSchemaError` with `code: 'UNSUPPORTED_SCHEMA'` and `violations` in place of its `HarnessError`); `gm-lib/schema` (`src/core/schema-entry.js`) exports them. The supported subset is `type` (one string), `oneOf`, `properties`, `required`, `additionalProperties`, `items`, `enum`, `const` and annotations; `assertSupportedJsonSchema` names every keyword outside it, and the renderers fall back to `unknown` (TypeScript) or `Any` (Python) for such a schema, so `AskUserQuestion` (`minItems`, `maxItems`) renders untyped. `renderToolsSdk(schemas, { instructions })` and `renderToolsSdkPy` take the instruction text as an option because the default text describes Freddie's `run_code`; schemas are `{ name, description, parameters, output }`.
+
+`validateJsonSchemaValue(schema, value, path)` is the strict validator (Freddie's, with its message text). `jsonSchemaIssues(schema, value, { path, lenient })` returns `{ path, reason, kind }` entries and is what both modes share. `schemaProblems` (the engine's argument check before a tool runs) is the lenient mode: a null optional is skipped, a type array or an unknown type string passes by its members or at all, `additionalProperties` is not enforced (a tool's own decoder names an unknown argument), a typeless node with `properties` or `required` counts as an object, and no losslessness check runs. It now also checks nested objects, array items, `enum`, `const` and `oneOf`, and names a nested field by its path (`field "tags[0].name" must be a string`), which quarantine records as the field.
+
 ## Provider events
 
 A model's tool-call arguments stream as `tool_args_delta` events (`{ id, name, index, delta }`; `id` is the call id, null until the provider sends it), one per chunk the provider sends, before the `tool_start` that carries the parsed input. The chunks join to the full JSON arguments.
