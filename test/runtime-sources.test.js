@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createGmSession } from '../src/index.js';
 import { createNodeHost } from '../src/node/index.js';
-import { fakeSettings, scriptedProvider, toolMessages } from './support/fake-provider.js';
+import { fakeSettings, scriptedProvider, toolMessages } from '../src/testing/fake-provider.js';
 
 test('a source registered after the session starts reaches the next turn, the events verbs, and fires', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gm-lib-runtime-sources-'));

@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 import { parseArgs } from '../src/node/cli.js';
 import { loadNodeSettings, parseEnvFile, peerEnvironment } from '../src/node/settings.js';
 import { gmSettings } from '../src/index.js';
-import { startProviderServer } from './support/fake-provider.js';
+import { startProviderServer } from '../src/testing/fake-provider.js';
 
 const run = promisify(execFile);
 const BIN = fileURLToPath(new URL('../bin/gm.js', import.meta.url));

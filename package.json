@@ -11,6 +11,7 @@
     "./node": "./src/node/index.js",
     "./browser": "./src/browser/index.js",
     "./browser-core": "./src/browser/core.js",
+    "./testing": "./src/testing/fake-provider.js",
     "./package.json": "./package.json"
   },
   "files": [

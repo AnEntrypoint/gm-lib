@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { callModel, resolveProvider } from '../src/index.js';
-import { fakeSettings, scriptedProvider } from './support/fake-provider.js';
+import { fakeSettings, scriptedProvider } from '../src/testing/fake-provider.js';
 
 const message = [{ role: 'user', content: 'hi' }];
 const quick = { attempts: 4, baseMs: 10, maxMs: 1000 };

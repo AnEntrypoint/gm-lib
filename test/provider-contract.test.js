@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { callModel, defineTool, requestBody, resolveProvider } from '../src/index.js';
-import { fakeSettings, scriptedProvider } from './support/fake-provider.js';
+import { fakeSettings, scriptedProvider } from '../src/testing/fake-provider.js';
 
 const message = [{ role: 'user', content: 'hi' }];
 const sse = (lines) => new Response(lines.map((line) => `data: ${line}\n\n`).join('') + 'data: [DONE]\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } });

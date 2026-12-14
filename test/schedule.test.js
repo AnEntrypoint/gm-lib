@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createGmSession, createScheduler, everyMs } from '../src/index.js';
 import { createNodeHost } from '../src/node/index.js';
-import { fakeSettings, scriptedProvider, toolMessages } from './support/fake-provider.js';
+import { fakeSettings, scriptedProvider, toolMessages } from '../src/testing/fake-provider.js';
 
 const sandbox = (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gm-lib-schedule-'));

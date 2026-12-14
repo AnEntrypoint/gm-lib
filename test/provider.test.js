@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { callModel, createGmEngine, defineTool, resolveProvider } from '../src/index.js';
-import { fakeSettings, scriptedProvider } from './support/fake-provider.js';
+import { fakeSettings, scriptedProvider } from '../src/testing/fake-provider.js';
 
 const echo = defineTool('echo', 'echo a word', { word: { type: 'string' } }, ['word'], async ({ word }) => `echo:${word}`, { idempotent: true });
 const message = [{ role: 'user', content: 'hi' }];

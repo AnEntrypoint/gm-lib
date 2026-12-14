@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createGmEngine, createGmSession, defineTool, onGmStatus } from '../src/index.js';
 import { createNodeHost } from '../src/node/index.js';
-import { fakeSettings, scriptedProvider, toolMessages } from './support/fake-provider.js';
+import { fakeSettings, scriptedProvider, toolMessages } from '../src/testing/fake-provider.js';
 
 const read = (ran) => defineTool('read', 'read a file', { path: { type: 'string' }, lines: { type: 'integer' } }, ['path'], async () => {
   ran.count += 1;

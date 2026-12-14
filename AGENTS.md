@@ -24,7 +24,7 @@ The gm agent extracted from thebird-almostnode (`web/gm-*.js`) so it runs on a N
 - Each Bash call is a fresh `bash -c` in its own process group; a timeout or Ctrl-C kills the group. A call resolves 200 ms after the shell exits even if a background child still holds stdout.
 - Settings: `GM_API_KEY`, `OPENROUTER_API_KEY` or `OPENROUTER_KEY`, then `GM_MODEL` (default `auto`), `GM_BASE_URL` (default OpenRouter). `--env-file` is read explicitly; a `.env` in the working directory is not read on its own.
 - `auto` lists `/models` and `/key`: a key with no credit gets free models only. `scripts/witness-live.mjs` uses it.
-- The tests drive everything through `test/support/fake-provider.js`, a scripted SSE provider usable as `host.fetch` or as a local HTTP server.
+- The tests drive everything through `gm-lib/testing` (`src/testing/fake-provider.js`), a scripted SSE provider usable as `host.fetch` or as a local HTTP server; consumers import it from there, so it never depends on them.
 - File reads are de-duplicated per session: a second `read_file` of an unchanged file returns a short "unchanged" note, so tests that read twice must read different files.
 
 ## Reply shapes
@@ -135,7 +135,7 @@ A session file is `{ version: 1, id, model, title?, updatedAt, messages }` under
 
 ## MCP server
 
-`gm mcp` (`src/node/mcp.js`) is the standard stdio MCP server (protocol 2024-11-05): `initialize`, `ping`, `tools/list` and `tools/call` for `run_code` and `finish`. One run lives for the server's life; a successful `finish` starts the next. Witness: `test/mcp.test.js`. Decided: this is the MCP surface; the parity witness against the gm MCP server is not run here, because that server is not connected.
+`gm mcp` (`src/node/mcp.js`: the stdio transport and the two tools; the JSON-RPC core is the portable `mcpServer` in `src/core/mcp-server.js`) is the standard stdio MCP server (protocol 2024-11-05): `initialize`, `ping`, `tools/list` and `tools/call` for `run_code` and `finish`. One run lives for the server's life; a successful `finish` starts the next. Witness: `test/mcp.test.js`. Decided: this is the MCP surface; the parity witness against the gm MCP server is not run here, because that server is not connected.
 
 ## Parity with gm
 
@@ -155,3 +155,7 @@ Windows rules for tests and the Node adapter: `os.homedir()` reads `USERPROFILE`
 
 - No comments in code; explanations go here.
 - Commits are authored by lanmower; `.git/hooks/post-commit` pushes `HEAD:main`.
+
+## Consumers reference gm-lib
+
+Shared code flows gm-lib to consumers and never back; gm-lib has no dependency on Freddie, thebird, web-xfce or Birdman. Freddie's `agent-gm` and `@freddie/freddie-llm-gm`, thebird and web-xfce's gm-events manifest pin one gm-lib commit and move together; thebird and Freddie tests use `gm-lib/testing` instead of their own fake provider. Freddie keeps its own file-edit guards, session log, permissions, subagents and compaction (different contracts); the reasoning is in Freddie's Agent Note `2026-12-14-gm-lib-owns-the-turn-and-the-wire.md`.

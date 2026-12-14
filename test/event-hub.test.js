@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { createEventHub, createGmSession } from '../src/index.js';
 import { createNodeHost } from '../src/node/index.js';
-import { fakeSettings, scriptedProvider, startProviderServer } from './support/fake-provider.js';
+import { fakeSettings, scriptedProvider, startProviderServer } from '../src/testing/fake-provider.js';
 
 const run = promisify(execFile);
 const BIN = fileURLToPath(new URL('../bin/gm.js', import.meta.url));
