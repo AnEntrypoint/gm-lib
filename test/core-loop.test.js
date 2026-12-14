@@ -171,6 +171,16 @@ test('a timed-out shell command is stopped and reported', async (t) => {
   assert.match(toolMessages(provider.requests[1].body)[0].content, /TimeoutExpired/);
 });
 
+test('a timed-out shell command reports the output it had produced before the timeout', async (t) => {
+  const steps = [{ tools: [{ name: 'Bash', args: { command: 'echo BEFORE; echo ERR >&2; sleep 30', timeout: 1 } }] }, { text: 'gave up' }];
+  const { session, provider } = await sessionFor(t, steps);
+  await session.prompt('wait');
+  const reply = JSON.parse(toolMessages(provider.requests[1].body)[0].content);
+  assert.equal(reply.error, 'TimeoutExpired');
+  assert.match(reply.output_delta, /BEFORE/);
+  assert.match(reply.output_delta, /ERR/);
+});
+
 test('host extra tools reach the model, gate in ask mode and show to read-only subagents', async (t) => {
   const asked = [];
   const extraTools = (toolHost) => [
