@@ -110,7 +110,7 @@ export const createEventBus = ({ host, path, actions = {}, limits = {}, now = ()
   return {
     path,
     load,
-    async on({ id, source, filter = null, every, at, daily, after, action }) {
+    async on({ id, source, filter = null, every, at, daily, after, action, session = null }) {
       await load();
       if (typeof source !== 'string' || source === '') throw new TypeError('source must be a registered source name');
       if (!action || !ACTION_TYPES.includes(action.type)) throw new TypeError(`action.type must be one of ${ACTION_TYPES.join(', ')}`);
@@ -129,11 +129,12 @@ export const createEventBus = ({ host, path, actions = {}, limits = {}, now = ()
       const subId = id ?? newId();
       if (subs.has(subId)) throw new TypeError(`a subscription named ${subId} already exists`);
       const firstAt = everyInMs !== null ? now() + everyInMs : dailyAt !== null ? nextDaily(dailyAt, now()) : atMs;
-      const sub = { id: subId, source, filter, every: everyInMs, daily: dailyAt, after: idleMs, at: atMs, nextAt: source === 'idle' ? null : firstAt, armed: source === 'idle', action, createdAt: now(), fired: 0, lastFiredAt: null };
+      const sub = { id: subId, source, session, filter, every: everyInMs, daily: dailyAt, after: idleMs, at: atMs, nextAt: source === 'idle' ? null : firstAt, armed: source === 'idle', action, createdAt: now(), fired: 0, lastFiredAt: null };
       subs.set(subId, sub);
       await save();
       return sub;
     },
+    note: (entry) => log(entry),
     touch() {
       lastActivity = now();
       for (const sub of subs.values()) if (sub.source === 'idle') sub.armed = true;
@@ -211,6 +212,7 @@ export const createSourceRegistry = (extra = []) => {
   for (const definition of [...BUILT_IN_SOURCES, ...extra]) register(definition);
   return {
     register,
+    unregister: (name) => sources.delete(name),
     has: (name) => sources.has(name),
     list: () => [...sources.values()],
     names: () => [...sources.keys()],
@@ -228,10 +230,10 @@ export const sourceInstructions = (registry) => [
   }),
 ].join('\n');
 
-export const eventTools = (bus, registry) => [
+export const eventTools = (bus, registry, { owner = () => null } = {}) => [
   defineTool('events_on', 'Subscribe to an event source (see the Event sources section for each source, its fields and an example). An action is { type: "prompt", prompt }, { type: "run_code", body } or { type: "notify", message }.', { source: { type: 'string' }, filter: { type: 'object' }, every: { type: 'string' }, at: { type: 'string' }, daily: { type: 'string' }, after: { type: 'string' }, action: { type: 'object' }, id: { type: 'string' } }, ['source', 'action'], async ({ source, ...rest }) => {
     if (!registry.has(source)) throw new Error(`unknown source "${source}"; registered sources: ${registry.names().join(', ')}`);
-    return bus.on({ source, ...rest });
+    return bus.on({ source, ...rest, session: owner() });
   }),
   defineTool('events_sources', 'List the event sources registered now, with their fields and an example.', {}, [], async () => registry.list().map(({ name, description, fields, example }) => ({ name, description, fields, example })), { idempotent: true }),
   defineTool('events_off', 'Cancel an event subscription by id.', { id: { type: 'string' } }, ['id'], async ({ id }) => ({ removed: await bus.off(id) }), { idempotent: true }),

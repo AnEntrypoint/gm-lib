@@ -100,6 +100,7 @@ test('a model schedules a follow-up with schedule_add, and the follow-up runs as
   const [job] = await session.schedule.list();
   assert.equal(job.prompt, 'check the tab again');
   assert.deepEqual(await session.schedule.tick(job.nextAt), [job.id]);
+  await session.eventsIdle();
   const followUp = provider.requests[2].body.messages.filter((message) => message.role === 'user').at(-1).content;
   assert.ok(followUp.includes(`<scheduled-follow-up job="${job.id}" reason="interval">`));
   assert.match(followUp, /check the tab again/);
