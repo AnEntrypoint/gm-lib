@@ -16,8 +16,11 @@ const redact = (text) => secret.reduce((out, key) => out.split(key).join('[key]'
 const leaked = (text) => secret.some((key) => key && text.includes(key));
 const stripAnsi = (text) => text.replace(/\x1b\][^\x07]*\x07|\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/\r/g, '');
 
+const NETWORK_ENV = ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'NO_PROXY', 'no_proxy', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE'];
+const networkEnv = () => ({ ...Object.fromEntries(NETWORK_ENV.filter((name) => process.env[name]).map((name) => [name, process.env[name]])), ...(process.env.HTTPS_PROXY || process.env.https_proxy ? { NODE_USE_ENV_PROXY: '1' } : {}) });
+
 const child = (command, args, { cwd }) => new Promise((resolve) => {
-  const proc = spawn(command, args, { cwd, env: { PATH: process.env.PATH, HOME: cwd }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const proc = spawn(command, args, { cwd, env: { PATH: process.env.PATH, HOME: cwd, ...networkEnv() }, stdio: ['ignore', 'pipe', 'pipe'] });
   let stdout = '';
   let stderr = '';
   proc.stdout.on('data', (chunk) => { stdout += chunk; });
@@ -47,7 +50,7 @@ const witnessTui = async () => {
     const command = [process.execPath, BIN, '--env-file', envFile, '-m', model].map((part) => `'${part.replace(/'/g, `'\\''`)}'`).join(' ');
     let stage = 0;
     const result = await new Promise((resolve) => {
-      const proc = spawn('script', ['-qfec', `stty cols 100 rows 30; ${command}`, '/dev/null'], { cwd: dir, env: { PATH: process.env.PATH, HOME: dir, TERM: 'xterm-256color' } });
+      const proc = spawn('script', ['-qfec', `stty cols 100 rows 30; ${command}`, '/dev/null'], { cwd: dir, env: { PATH: process.env.PATH, HOME: dir, TERM: 'xterm-256color', ...networkEnv() } });
       let screen = '';
       const timer = setTimeout(() => proc.kill('SIGTERM'), 600000);
       proc.stdout.on('data', (chunk) => {

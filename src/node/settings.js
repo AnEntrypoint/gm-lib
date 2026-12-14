@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { gmSettings } from '../core/provider.js';
 
 export const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
@@ -30,3 +31,10 @@ export const loadNodeSettings = ({ env = process.env, envFile = env.GM_ENV_FILE,
     fallbackModels: pick('GM_FALLBACK_MODELS') ?? '',
   });
 };
+
+export const peerEnvironment = (env, { envFile, model, baseUrl } = {}, cwd = process.cwd()) => ({
+  ...env,
+  ...(envFile ? { GM_ENV_FILE: resolve(cwd, envFile) } : {}),
+  ...(model ? { GM_MODEL: model } : {}),
+  ...(baseUrl ? { GM_BASE_URL: baseUrl } : {}),
+});

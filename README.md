@@ -129,6 +129,22 @@ await hub.emit('terminal-exit', { code: 1 });   // fire a source from outside an
 - `idle` subscriptions use one activity clock for the whole hub.
 - On the Node host, `gm events watch` in a project folder runs a hub for it until Ctrl-C (`--once` runs what is due and exits, for cron), waking the saved sessions that own the due subscriptions; `runEventsWatch` from `gm-lib/node` is the same thing for code.
 
+### One table for a host's sources
+
+`defineSources(table, { emit })` (also from `gm-lib/browser-core`; one dependency-free file, `src/core/event-sources.js`) turns one table of sources into everything a host needs. A row is `{ about, extra, types, example }`: `types` maps each event type to `[kind, meaning]`, `extra` maps each extra field to `[kind, meaning]`, `example` is `{ type, filter, prompt }`.
+
+```js
+const sources = defineSources({
+  files: { about: 'A file was written or removed.', extra: {}, types: { write: ['string', 'the path'], remove: ['string', 'the path'] }, example: { type: 'write', filter: { type: 'write', value: '/notes/' }, prompt: 'read the note' } },
+}, { emit: (source, event) => hub.emit(source, event) });
+createEventHub({ host, settings, eventSources: sources.definitions() });   // or sources.definitions(['files'])
+sources.fire('files', 'write', '/notes/a.md', { tab: 'one' });            // emits { type, value, ...extra } after checking source and type
+hub.addSource(sources.define('tabs', row));                                // a source added later; throws when the name exists
+```
+
+- `definitions(names?)` are registry definitions (`sourceInstructions(createSourceRegistry(definitions))` lists them for the model); `names()` lists the sources; `check(source, type)` throws for an unknown source or a type the source does not have; `fire(source, type, value, extra)` checks, then returns what `emit(source, { type, value, ...extra })` returns.
+- `matchesFilter(filter, event)` is the hub's filter (a string is a substring of the field, anything else must be equal) and `matchesTrigger({ type, match }, event)` is the form a desktop rule takes: the same type and `match` a substring of `value`.
+
 ## From an MCP client
 
 `gm mcp` serves two tools over stdio as a standard MCP server: `run_code` (a JavaScript body with the verbs in scope) and `finish` (ends the run with a witness; refused while a row is open or a changed file is unverified, and the refusal names each one). Add it to a client as a stdio server whose command is `gm` with the argument `mcp`, run from the project directory.
@@ -155,5 +171,5 @@ rm -rf ~/.gm                                # also remove saved sessions, runs, 
 ```sh
 npm test                                   # node --test: scripted provider, CLI, gate, superagent, run ledger
 npm run check                              # syntax, no comments, portable imports
-node scripts/witness-live.mjs path/to/.env # live run against OpenRouter
+node scripts/witness-live.mjs path/to/.env # live run against OpenRouter; the proxy and CA variables of the caller reach the run
 ```

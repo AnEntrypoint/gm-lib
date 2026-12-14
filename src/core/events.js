@@ -1,4 +1,5 @@
 import { defineTool } from './common.js';
+import { matchesFilter } from './event-sources.js';
 
 const UNIT_MS = { s: 1000, m: 60000, h: 3600000 };
 const MIN_EVERY_MS = 1000;
@@ -28,12 +29,6 @@ const nextDaily = (hhmm, from) => {
 };
 
 const DAILY = /^([01]\d|2[0-3]):([0-5]\d)$/;
-
-const matches = (filter, event) => {
-  if (!filter) return true;
-  return Object.entries(filter).every(([field, expected]) => (typeof expected === 'string' ? String(event[field] ?? '').includes(expected) : event[field] === expected));
-};
-
 
 export const createEventBus = ({ host, path, actions = {}, limits = {}, now = () => Date.now(), random = Math.random }) => {
   const config = { ...DEFAULT_LIMITS, ...limits };
@@ -177,7 +172,7 @@ export const createEventBus = ({ host, path, actions = {}, limits = {}, now = ()
     },
     async emit(source, event = {}) {
       await load();
-      const hit = [...subs.values()].filter((sub) => sub.source === source && sub.source !== 'timer' && matches(sub.filter, event));
+      const hit = [...subs.values()].filter((sub) => sub.source === source && sub.source !== 'timer' && matchesFilter(sub.filter, event));
       const fired = [];
       for (const sub of hit) if ((await fire(sub, event, source)) === 'fired') fired.push(sub.id);
       if (hit.length > 0) await save();

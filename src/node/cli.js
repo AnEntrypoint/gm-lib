@@ -6,7 +6,7 @@ import { modelLabel, resolveProvider } from '../core/provider.js';
 import { PERMISSION_MODES } from '../core/permissions.js';
 import { createNodeHost } from './host.js';
 import { createNodeTerminal, runNodeTui } from './terminal.js';
-import { loadNodeSettings } from './settings.js';
+import { loadNodeSettings, peerEnvironment } from './settings.js';
 import { runNodePrint } from './print.js';
 import { runGateCommand } from './gate.js';
 import { runEventsWatch } from './watch.js';
@@ -111,7 +111,7 @@ export const main = async (argv = process.argv.slice(2), { stdin = process.stdin
     return 2;
   }
   const hostRoot = options.cwd ?? process.cwd();
-  const hostOptions = { root: hostRoot, env, superagentTools: () => createSuperagentTools(createSuperagent({ root: hostRoot, home: homedir(), env })), ...(options.surface ? { surface: options.surface } : {}), ...(options.verification ? { verification: options.verification } : {}), scope: options.scope ?? 'superagent' };
+  const hostOptions = { root: hostRoot, env, superagentTools: () => createSuperagentTools(createSuperagent({ root: hostRoot, home: homedir(), env: peerEnvironment(env, options) })), ...(options.surface ? { surface: options.surface } : {}), ...(options.verification ? { verification: options.verification } : {}), scope: options.scope ?? 'superagent' };
   const settings = loadNodeSettings({ env, envFile: options.envFile ?? env.GM_ENV_FILE, overrides: { ...(options.model ? { GM_MODEL: options.model } : {}), ...(options.baseUrl ? { GM_BASE_URL: options.baseUrl } : {}) } });
   const resume = options.continue ? 'latest' : options.resume ?? null;
   const root = options.cwd ?? process.cwd();
