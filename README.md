@@ -171,5 +171,5 @@ rm -rf ~/.gm                                # also remove saved sessions, runs, 
 ```sh
 npm test                                   # node --test: scripted provider, CLI, gate, superagent, run ledger
 npm run check                              # syntax, no comments, portable imports
-node scripts/witness-live.mjs path/to/.env # live run against OpenRouter
+node scripts/witness-live.mjs path/to/.env # live run against OpenRouter; the proxy and CA variables of the caller reach the run
 ```
