@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { parse } from 'acorn';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const DIRS = ['bin', 'src', 'test', 'scripts'];
+const DIRS = ['bin', 'src', 'test', 'scripts', 'txiki'];
 const CODE = /\.(m?js|cjs)$/;
 
 const walk = (dir) => readdirSync(dir).flatMap((name) => {

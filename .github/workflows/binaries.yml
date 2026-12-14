@@ -1,0 +1,125 @@
+name: binaries
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  TXIKI_REPO: https://github.com/saghul/txiki.js
+  TXIKI_REF: f6108b332c2305e6c6e21b42531c81113af9d02b
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
+    continue-on-error: ${{ matrix.experimental || false }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-x64, runner: ubuntu-latest, container: 'alpine:3.22', tjs: build/tjs, ext: '' }
+          - { target: linux-arm64, runner: ubuntu-24.04-arm, container: 'alpine:3.22', tjs: build/tjs, ext: '' }
+          - { target: macos-arm64, runner: macos-15, tjs: build/tjs, ext: '' }
+          - { target: macos-x64, runner: macos-15-intel, tjs: build/tjs, ext: '' }
+          - { target: windows-x64, runner: windows-latest, tjs: build/Release/tjs.exe, ext: .exe }
+          - { target: windows-arm64, runner: windows-11-arm, tjs: build/Release/tjs.exe, ext: .exe, experimental: true }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install Alpine packages
+        if: matrix.container
+        shell: sh
+        run: apk add --no-cache bash git build-base cmake linux-headers nodejs npm tar zstd
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        if: ${{ !matrix.container }}
+        with:
+          node-version: 24
+
+      - name: Cache the txiki runtime
+        id: runtime
+        uses: actions/cache@v4
+        with:
+          path: txiki.js/${{ matrix.tjs }}
+          key: tjs-${{ matrix.target }}-${{ env.TXIKI_REF }}-${{ hashFiles('txiki/patches/**', '.github/workflows/binaries.yml') }}
+
+      - name: Build the txiki runtime
+        if: steps.runtime.outputs.cache-hit != 'true'
+        run: |
+          git init txiki.js
+          cd txiki.js
+          git config core.autocrlf false
+          git fetch --depth 1 "$TXIKI_REPO" "$TXIKI_REF"
+          git checkout --detach FETCH_HEAD
+          git submodule update --init --recursive --depth 1 --jobs 4
+          if ls ../txiki/patches/*.patch >/dev/null 2>&1; then
+            for patch in ../txiki/patches/*.patch; do git apply --ignore-whitespace "$patch"; done
+          fi
+          flags="-DCMAKE_BUILD_TYPE=Release -DBUILD_WITH_FFI=OFF -DBUILD_WITH_WASM=OFF -DBUILD_WITH_STRIP=ON"
+          case "${{ matrix.target }}" in
+            linux-*) flags="$flags -DCMAKE_EXE_LINKER_FLAGS=-static" ;;
+            macos-*) flags="$flags -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0" ;;
+            windows-x64) flags="$flags -A x64" ;;
+            windows-arm64) flags="$flags -A ARM64" ;;
+          esac
+          cmake -B build $flags
+          cmake --build build --config Release --parallel 4
+
+      - name: Build gm
+        run: |
+          npm install --no-save --no-audit --no-fund esbuild
+          node txiki/build.mjs --tjs "txiki.js/${{ matrix.tjs }}" --out "gm-${{ matrix.target }}${{ matrix.ext }}"
+
+      - name: Test the compiled binary
+        continue-on-error: ${{ !startsWith(matrix.target, 'linux-') }}
+        run: GM_TJS="$PWD/txiki.js/${{ matrix.tjs }}" node --test test/txiki.test.js
+
+      - name: Smoke test
+        run: |
+          out="./gm-${{ matrix.target }}${{ matrix.ext }}"
+          chmod +x "$out" 2>/dev/null || true
+          "$out" --version
+          case "${{ matrix.target }}" in
+            linux-*) file "$out" || true; ldd "$out" 2>&1 | head -2 || true ;;
+          esac
+          ls -l "$out"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gm-${{ matrix.target }}
+          path: gm-${{ matrix.target }}${{ matrix.ext }}
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: ${{ always() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && needs.build.result != 'cancelled' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: gm-*
+          merge-multiple: true
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum gm-* > SHA256SUMS
+          ls -l
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes gm-* SHA256SUMS
+          else
+            gh release delete edge --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+            gh release create edge --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "edge (main $GITHUB_SHA)" --notes "Binaries built from main at $GITHUB_SHA." gm-* SHA256SUMS
+          fi
