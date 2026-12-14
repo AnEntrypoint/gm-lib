@@ -12,6 +12,7 @@ const BACKGROUND_REFUSAL = 'Bash run_in_background is not available on this host
 const BASH_SHAPE_FAILURE = `Bash arguments must be a JSON object with command and the Bash fields only. Accepted fields: ${BASH_FIELDS.join(', ')}.`;
 
 const INLINE_MAX_BYTES = 16 * 1024;
+const PARTIAL_OUTPUT_WAIT_MS = 1000;
 const OMITTED_MARKER = '\n... bytes omitted; use full_output_handle for exact output ...\n';
 const USAGE_GUIDANCE = 'The command exited with a usage error (missing or invalid arguments). Rebuild the command with the required arguments explicitly set, then submit the corrected command instead of rerunning it unchanged.';
 const PARSE_GUIDANCE = 'The shell could not parse this command (unmatched quote or syntax error), so nothing executed. Rewrite the command with corrected quoting or escaping and submit the full corrected command instead of rerunning the same text.';
@@ -111,11 +112,13 @@ export const createBashTool = (host) => ({
     const onAbort = () => host.cancelBash?.();
     context?.signal?.addEventListener('abort', onAbort, { once: true });
     try {
-      const result = await (stuck ? Promise.race([Promise.resolve(host.bash(command)), stuck]) : host.bash(command));
+      const running = Promise.resolve(host.bash(command));
+      const result = await (stuck ? Promise.race([running, stuck]) : running);
       const duration = Math.round(performance.now() - started);
       if (result?.timedOut) {
         record('timeout');
-        failure(boundedEnvelope({ state: 'stopped', duration_ms: duration, error: 'TimeoutExpired', cause: `The command was stopped because it ran past its timeout of ${seconds} s.`, retry_guidance: TIMEOUT_GUIDANCE }, ''));
+        const partial = await Promise.race([running.then((late) => (typeof late?.output === 'string' ? late.output : ''), () => ''), new Promise((resolve) => setTimeout(resolve, PARTIAL_OUTPUT_WAIT_MS, ''))]);
+        failure(boundedEnvelope({ state: 'stopped', duration_ms: duration, error: 'TimeoutExpired', cause: `The command was stopped because it ran past its timeout of ${seconds} s.`, retry_guidance: TIMEOUT_GUIDANCE }, partial));
       }
       const output = typeof result?.output === 'string' ? result.output : '';
       const exitCode = Number.isInteger(result?.exitCode) ? result.exitCode : 0;
