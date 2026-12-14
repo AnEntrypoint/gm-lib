@@ -2,6 +2,10 @@
 
 The gm agent extracted from thebird-almostnode (`web/gm-*.js`) so it runs on a Node terminal and stays the library thebird consumes.
 
+## Design constraint
+
+Buildless to iterate, built to distribute: source runs as written under plain `node` or the browser (no transpile, bundle or generate step between an edit and a run), while every distributed artifact (Pages site, package, binary) is produced by a separate CI build that bundles, tree-shakes, minifies and precompresses it, and no checkout ever needs that build to run.
+
 ## Layout
 
 - `src/core/`: provider, engine (tool loop), agent session, session store, permissions, undo, instructions, file, shell, `run_code` and subagent tools, prompts. Portable: imports only relative modules.
@@ -95,6 +99,7 @@ A turn is a run (`src/core/run.js`). It opens with `begin` (which locks a hash o
 - `watch [--timeout ms]` returns the first turn or stop entry that any peer journals after it starts.
 - `house [--dry-run]` removes stale busy locks and gate results older than a day, and names each one.
 - The CLI's root scope is `superagent` by default (decided); `--scope full` gives the root every tool. `--scope superagent` makes the root agent offer only `list_projects`, `start`, `cycle`, `stop`, `status`, `instruct` and `journal`, with `ORCHESTRATE_RULES` (`src/core/orchestrate.js`) as its system prompt. Peers are ordinary gm sessions, so they offer run_code alone.
+- The seven tools are one portable table in `src/core/superagent-tools.js` (`SUPERAGENT_TOOLS`: name, description, schema and the call each makes on a backend; `createSuperagentTools(backend)` builds gm-lib tools from it; `PEER_NAME` is the peer-name rule), exported from `src/index.js`. The Node `createSuperagent` is one backend (peers are child `gm -p` processes); a host whose peers are its own sessions implements the same seven calls (`list`, `start`, `cycle`, `stop`, `status`, `instruct`, `journal`) and builds its tools from the table, so the names, schemas and descriptions stay one text. Freddie's superagent does this (peers are Freddie sessions).
 - The root's `cycle` tool is an addition to the six named in the spec: the orchestrate rules begin with the one-call state read, so the root needs it.
 - `reconcile` compares the `D<n>` numbers cited in the queue and spec files with `specs/decisions.md`: cited but missing, cited and waiting, and ledger lines nothing cites.
 - Nothing under `src` names the other dispatcher; `test/superagent.test.js` checks it.
@@ -127,7 +132,7 @@ Usage: `inputTokens` excludes cached input, which is reported as `cacheReadToken
 
 ## Scheduler
 
-`src/core/schedule.js`: the schedule verbs are a layer over the bus, so a scheduled follow-up is an interval or event subscription with a prompt action. `schedule_add({ every: '10m', prompt })` fires on an interval (`30s`, `10m`, `2h`; at least one second); `schedule_add({ event: { type, match }, prompt })` fires on each `session.schedule.emit({ type, value })` whose value contains `match`. `schedule_list()` and `schedule_remove({ id })` manage the jobs. A due job runs as a new turn, or steers the running one, wrapped in `<scheduled-follow-up job reason>`. A one-second timer, unref'd and cleared on close, runs due jobs; `session.schedule.tick(time)` runs them on demand. Witness: `test/schedule.test.js`.
+`src/core/schedule.js`: the schedule verbs are a layer over the bus, so a scheduled follow-up is an interval or event subscription with a prompt action. `schedule_add({ every: '10m', prompt })` fires on an interval (`30s`, `10m`, `2h`, `7d`, `2w`; at least one second); `schedule_add({ event: { type, match }, prompt })` fires on each `session.schedule.emit({ type, value })` whose value contains `match`. `schedule_list()` and `schedule_remove({ id })` manage the jobs. A due job runs as a new turn, or steers the running one, wrapped in `<scheduled-follow-up job reason>`. A one-second timer, unref'd and cleared on close, runs due jobs; `session.schedule.tick(time)` runs them on demand. Witness: `test/schedule.test.js`.
 
 ## Older sessions
 

@@ -27,6 +27,23 @@ const sourcesOf = (ast) => {
   return found;
 };
 
+const SPAWNERS = new Set(['spawn', 'spawnSync', 'execFile', 'execFileSync', 'exec', 'execSync', 'fork']);
+const hidesWindow = (node) => node.arguments.some((argument) => argument.type === 'ObjectExpression' && argument.properties.some((property) => property.key?.name === 'windowsHide'));
+
+const unhiddenSpawns = (ast) => {
+  const found = [];
+  const visit = (node) => {
+    if (!node || typeof node.type !== 'string') return;
+    if (node.type === 'CallExpression' && node.callee.type === 'Identifier' && SPAWNERS.has(node.callee.name) && !hidesWindow(node)) found.push(node.loc.start.line);
+    for (const value of Object.values(node)) {
+      if (Array.isArray(value)) value.forEach(visit);
+      else if (value && typeof value === 'object') visit(value);
+    }
+  };
+  visit(ast);
+  return found;
+};
+
 const specifiers = new Map();
 const files = DIRS.flatMap((dir) => walk(join(root, dir)));
 const problems = [];
@@ -42,9 +59,11 @@ for (const file of files) {
     sourceType: 'module',
     allowHashBang: true,
     allowAwaitOutsideFunction: true,
+    locations: true,
     onComment: (block, value, start) => (start === 0 && text.startsWith('#!')) || problems.push(`${relative(root, file)}:${text.slice(0, start).split('\n').length}: comment ${block ? '/*' : '//'}${value.slice(0, 60)}`),
   });
   specifiers.set(file, sourcesOf(ast));
+  if (/\/(src|bin)\//.test(file)) for (const line of unhiddenSpawns(ast)) problems.push(`${relative(root, file)}:${line}: a spawned process must set windowsHide so Windows opens no console window`);
 }
 const portable = files.filter((file) => /\/src\/(core|tui|browser)\//.test(file) || file.endsWith('/src/index.js'));
 for (const file of portable) {

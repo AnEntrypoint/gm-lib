@@ -5,14 +5,13 @@ import { cpus, freemem, loadavg, totalmem } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { killTree } from './process-tree.js';
-import { defineTool } from '../core/common.js';
+import { PEER_NAME } from '../core/superagent-tools.js';
 import { validateSessionId } from '../core/session.js';
 import { createGate } from './gate.js';
 import { nodeSessionDir } from './host.js';
 import { alive, readJson, sleep, writeJsonAtomic as writeJson } from './state.js';
 
 const BIN = fileURLToPath(new URL('../../bin/gm.js', import.meta.url));
-const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const linesOf = (path) => (existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []);
@@ -42,7 +41,7 @@ export const createSuperagent = ({ root, home, env = process.env, projectsRoot =
   };
 
   const start = (name, target) => {
-    if (!NAME.test(name)) throw failure(`peer name must be lowercase letters, digits and dashes: ${name}`, 'BAD_NAME', 2);
+    if (!PEER_NAME.test(name)) throw failure(`peer name must be lowercase letters, digits and dashes: ${name}`, 'BAD_NAME', 2);
     const folder = resolve(target);
     if (!existsSync(folder) || !statSync(folder).isDirectory()) throw failure(`not a directory: ${folder}`, 'NO_DIR', 2);
     const registry = peers();
@@ -68,7 +67,7 @@ export const createSuperagent = ({ root, home, env = process.env, projectsRoot =
     if (!first) resume(name);
     const sessionArgs = first ? ['--session', peer.session] : ['-r', peer.session];
     return new Promise((done) => {
-      const child = spawn(process.execPath, [BIN, '--cwd', peer.dir, '--scope', 'full', ...sessionArgs, '-p', prompt], { cwd: peer.dir, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = spawn(process.execPath, [BIN, '--cwd', peer.dir, '--scope', 'full', ...sessionArgs, '-p', prompt], { cwd: peer.dir, env, detached: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       writeJson(lockOf(name), { pid: child.pid, startedAt: new Date().toISOString() });
       let text = '';
       let errors = '';
@@ -192,16 +191,6 @@ export const createSuperagent = ({ root, home, env = process.env, projectsRoot =
   };
 };
 
-export const createSuperagentTools = (superagent) => [
-  defineTool('list_projects', 'List the registered peers and the project folders beside the workspace.', {}, [], async () => superagent.list(), { idempotent: true, readOnly: true }),
-  defineTool('start', 'Register a peer: a project folder that its own saved session belongs to.', { name: { type: 'string' }, dir: { type: 'string' } }, ['name', 'dir'], async ({ name, dir }) => superagent.start(name, dir)),
-  defineTool('cycle', 'Read the whole dispatch state in one call: peers, gate tickets, spec and queue files, decisions and host memory.', {}, [], async () => superagent.cycle(), { idempotent: true, readOnly: true }),
-  defineTool('stop', 'Stop the running turn of a peer by its recorded process.', { name: { type: 'string' } }, ['name'], async ({ name }) => superagent.stop(name)),
-  defineTool('status', 'Report every peer, or one peer: folder, saved session, busy state and last turn.', { name: { type: 'string' } }, [], async ({ name }) => superagent.status(name), { idempotent: true, readOnly: true }),
-  defineTool('instruct', 'Send a prompt to a peer, resume its saved session and wait for the turn to end; the reply is the turn text.', { name: { type: 'string' }, prompt: { type: 'string' } }, ['name', 'prompt'], async ({ name, prompt }) => superagent.instruct(name, prompt)),
-  defineTool('journal', 'Read the last entries of a peer journal.', { name: { type: 'string' }, count: { type: 'integer' } }, ['name'], async ({ name, count }) => superagent.journal(name, count ?? 10), { idempotent: true, readOnly: true }),
-];
-
 export const runSuperagentCommand = async (argv, { root, home, env = process.env, stdout, stderr }) => {
   const [verb, ...rest] = argv;
   const superagent = createSuperagent({ root, home, env });
@@ -236,3 +225,5 @@ export const runSuperagentCommand = async (argv, { root, home, env = process.env
     return error.exit ?? 1;
   }
 };
+
+export { createSuperagentTools } from '../core/superagent-tools.js';

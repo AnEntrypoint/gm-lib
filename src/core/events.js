@@ -1,7 +1,7 @@
 import { defineTool } from './common.js';
 import { matchesFilter } from './event-sources.js';
 
-const UNIT_MS = { s: 1000, m: 60000, h: 3600000 };
+const UNIT_MS = { s: 1000, m: 60000, h: 3600000, d: 86400000, w: 604800000 };
 const MIN_EVERY_MS = 1000;
 const WINDOW_MS = 60000;
 const ACTION_TYPES = ['prompt', 'run_code', 'notify'];
@@ -13,8 +13,8 @@ export const everyMs = (value) => {
     if (!Number.isInteger(value) || value < MIN_EVERY_MS) throw new TypeError(`every must be at least ${MIN_EVERY_MS} ms`);
     return value;
   }
-  const match = /^(\d+)(s|m|h)$/.exec(String(value ?? '').trim());
-  if (!match) throw new TypeError(`every must be a duration such as 30s, 10m or 2h; got "${value}"`);
+  const match = /^(\d+)(s|m|h|d|w)$/.exec(String(value ?? '').trim());
+  if (!match) throw new TypeError(`every must be a duration such as 30s, 10m, 2h, 7d or 2w; got "${value}"`);
   const ms = Number(match[1]) * UNIT_MS[match[2]];
   if (ms < MIN_EVERY_MS) throw new TypeError(`every must be at least ${MIN_EVERY_MS} ms`);
   return ms;
@@ -65,7 +65,7 @@ export const createEventBus = ({ host, path, actions = {}, limits = {}, now = ()
       loaded = (async () => {
         if (!(await host.fsOp({ op: 'exists', path })).exists) return;
         const { text } = await host.fsOp({ op: 'read', path });
-        for (const sub of JSON.parse(text).subscriptions ?? []) subs.set(sub.id, sub);
+        for (const sub of JSON.parse(text).subscriptions ?? []) subs.set(sub.id, sub.source === 'idle' ? sub : { ...sub, armed: sub.nextAt !== null });
       })();
     }
     return loaded;
@@ -124,10 +124,10 @@ export const createEventBus = ({ host, path, actions = {}, limits = {}, now = ()
       const subId = id ?? newId();
       if (subs.has(subId)) throw new TypeError(`a subscription named ${subId} already exists`);
       const firstAt = everyInMs !== null ? now() + everyInMs : dailyAt !== null ? nextDaily(dailyAt, now()) : atMs;
-      const sub = { id: subId, source, session, filter, every: everyInMs, daily: dailyAt, after: idleMs, at: atMs, nextAt: source === 'idle' ? null : firstAt, armed: source === 'idle', action, createdAt: now(), fired: 0, lastFiredAt: null };
+      const sub = { id: subId, source, session, filter, every: everyInMs, daily: dailyAt, after: idleMs, at: atMs, nextAt: source === 'idle' ? null : firstAt, armed: true, action, createdAt: now(), fired: 0, lastFiredAt: null };
       subs.set(subId, sub);
       await save();
-      return sub;
+      return { ...sub };
     },
     note: (entry) => log(entry),
     touch() {
@@ -142,7 +142,7 @@ export const createEventBus = ({ host, path, actions = {}, limits = {}, now = ()
     },
     async list() {
       await load();
-      return [...subs.values()].map((sub) => ({ ...sub, armed: sub.source === 'idle' ? sub.armed : sub.nextAt !== null }));
+      return [...subs.values()].map((sub) => ({ ...sub }));
     },
     async tick(time = now()) {
       if (ticking) return [];
@@ -159,10 +159,14 @@ export const createEventBus = ({ host, path, actions = {}, limits = {}, now = ()
           }
           const previous = sub.nextAt;
           sub.nextAt = sub.every !== null ? time + sub.every : sub.daily !== null ? nextDaily(sub.daily, time) : null;
+          sub.armed = sub.nextAt !== null;
           const outcome = await fire(sub, { source: 'timer', at: time }, 'timer');
           if (outcome === 'fired') fired.push(sub.id);
           if (sub.every === null && sub.daily === null && outcome === 'fired') subs.delete(sub.id);
-          if (sub.every === null && sub.daily === null && outcome !== 'fired') sub.nextAt = previous;
+          if (sub.every === null && sub.daily === null && outcome !== 'fired') {
+            sub.nextAt = previous;
+            sub.armed = true;
+          }
         }
         if (due.length > 0) await save();
         return fired;
@@ -184,7 +188,7 @@ export const createEventBus = ({ host, path, actions = {}, limits = {}, now = ()
 const field = (type, description) => ({ type, description });
 
 export const BUILT_IN_SOURCES = Object.freeze([
-  { name: 'timer', description: 'Time: repeats on an interval, or fires once at a time.', fields: { every: field('duration', 'repeat interval such as 30s, 10m or 2h'), at: field('iso-time', 'fire once at this ISO time'), daily: field('HH:MM', 'every day at this local time') }, example: 'events_on({ source: "timer", every: "10m", action: { type: "prompt", prompt: "check the tab again" } })' },
+  { name: 'timer', description: 'Time: repeats on an interval, or fires once at a time.', fields: { every: field('duration', 'repeat interval such as 30s, 10m, 2h or 7d'), at: field('iso-time', 'fire once at this ISO time'), daily: field('HH:MM', 'every day at this local time') }, example: 'events_on({ source: "timer", every: "10m", action: { type: "prompt", prompt: "check the tab again" } })' },
   { name: 'idle', description: 'The agent has had no activity for the given time.', fields: { after: field('duration', 'how long without activity, such as 5m') }, example: 'events_on({ source: "idle", after: "5m", action: { type: "notify", message: "agent has been idle for five minutes" } })' },
   { name: 'turn-end', description: 'The agent finished a turn.', fields: { turns: field('number', 'turns completed so far') }, example: 'events_on({ source: "turn-end", action: { type: "notify", message: "turn finished" } })' },
   { name: 'tool-failure', description: 'A tool call returned an error.', fields: { tool: field('string', 'tool name'), message: field('string', 'error text') }, example: 'events_on({ source: "tool-failure", filter: { tool: "Bash" }, action: { type: "prompt", prompt: "a shell command failed; look at it" } })' },

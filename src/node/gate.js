@@ -15,7 +15,7 @@ const projectOf = (root) => basename(resolve(root)).toLowerCase().replace(/[^a-z
 
 const treeOf = (root, given) => {
   if (given) return given;
-  const result = spawnSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, encoding: 'utf8' });
+  const result = spawnSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, encoding: 'utf8', windowsHide: true });
   return result.status === 0 ? result.stdout.trim() : 'untracked';
 };
 
@@ -64,7 +64,7 @@ export const createGate = ({ root, home, env = process.env, out = (text) => proc
     const slot = await acquire(ticket);
     const running = { ...ticket, status: 'running', pid: process.pid, startedAt: new Date().toISOString() };
     writeTicket(running);
-    const child = spawn('bash', ['-c', ticket.command], { cwd: root, env: { ...env, GATE_TREE: ticket.tree, GATE_LABEL: ticket.label }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn('bash', ['-c', ticket.command], { cwd: root, env: { ...env, GATE_TREE: ticket.tree, GATE_LABEL: ticket.label }, detached: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     writeTicket({ ...running, childPid: child.pid });
     child.stdout.on('data', (chunk) => sink(chunk.toString()));
     child.stderr.on('data', (chunk) => sink(chunk.toString()));
@@ -101,7 +101,7 @@ export const createGate = ({ root, home, env = process.env, out = (text) => proc
       if (!detach) return execute(ticket, sink);
       const result = join(dir, 'results', `${ticket.id}.log`);
       const fd = openSync(result, 'w');
-      const child = spawn(process.execPath, [BIN, 'gate', 'exec', ticket.id, '--root', root, '--home', home], { cwd: root, env, detached: true, stdio: ['ignore', fd, fd] });
+      const child = spawn(process.execPath, [BIN, 'gate', 'exec', ticket.id, '--root', root, '--home', home], { cwd: root, env, detached: true, windowsHide: true, stdio: ['ignore', fd, fd] });
       child.unref();
       closeSync(fd);
       return { id: ticket.id, result, status: 'queued' };

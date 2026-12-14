@@ -9,6 +9,7 @@ import { promisify } from 'node:util';
 import { createGmSession } from '../src/index.js';
 import { createNodeHost, nodeSessionDir } from '../src/node/index.js';
 import { createSuperagent, createSuperagentTools } from '../src/node/superagent.js';
+import { PEER_NAME, SUPERAGENT_TOOLS, createSuperagentTools as portableTools } from '../src/index.js';
 import { fakeSettings, scriptedProvider, startProviderServer } from '../src/testing/fake-provider.js';
 
 const run = promisify(execFile);
@@ -165,4 +166,21 @@ test('reconcile lists decisions cited but missing, waiting ones, and ledger line
   assert.deepEqual(reconciled.missingFromLedger, [{ decision: 'D9', cited: ['alpha.md'] }]);
   assert.deepEqual(reconciled.waiting, [{ decision: 'D2', cited: ['alpha.md'] }]);
   assert.deepEqual(reconciled.unreferenced, ['D1']);
+});
+
+test('the superagent tool table is portable: names, schemas and a backend of any kind', async () => {
+  assert.equal(createSuperagentTools, portableTools);
+  assert.deepEqual(SUPERAGENT_TOOLS.map((tool) => tool.name), ['list_projects', 'start', 'cycle', 'stop', 'status', 'instruct', 'journal']);
+  assert.ok(PEER_NAME.test('alpha-1'));
+  assert.ok(!PEER_NAME.test('Alpha'));
+  const calls = [];
+  const backend = Object.fromEntries(['list', 'start', 'cycle', 'stop', 'status', 'instruct', 'journal'].map((verb) => [verb, async (...args) => { calls.push([verb, ...args]); return verb; }]));
+  const tools = portableTools(backend);
+  const byName = Object.fromEntries(tools.map((tool) => [tool.name, tool]));
+  assert.deepEqual(byName.instruct.inputSchema.required, ['name', 'prompt']);
+  assert.equal(byName.journal.readOnly, true);
+  await byName.start.execute({ name: 'a', dir: '/x' });
+  await byName.instruct.execute({ name: 'a', prompt: 'p' });
+  await byName.journal.execute({ name: 'a' });
+  assert.deepEqual(calls, [['start', 'a', '/x'], ['instruct', 'a', 'p'], ['journal', 'a', 10]]);
 });

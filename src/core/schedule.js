@@ -34,7 +34,7 @@ export const createScheduler = ({ bus, host, path, deliver, now, random, owner =
 };
 
 export const scheduleTools = (scheduler) => [
-  defineTool('schedule_add', 'Schedule a follow-up prompt. Give every (a duration such as 30s, 10m or 2h) for an interval, or event ({ type, match? }) for an event trigger. When it fires the prompt runs as a new turn.', { every: { type: 'string' }, event: { type: 'object' }, prompt: { type: 'string' }, id: { type: 'string' } }, ['prompt'], async (input) => scheduler.add(input)),
+  defineTool('schedule_add', 'Schedule a follow-up prompt. Give every (a duration such as 30s, 10m, 2h, 7d or 2w) for an interval, or event ({ type, match? }) for an event trigger. When it fires the prompt runs as a new turn.', { every: { type: 'string' }, event: { type: 'object' }, prompt: { type: 'string' }, id: { type: 'string' } }, ['prompt'], async (input) => scheduler.add(input)),
   defineTool('schedule_list', 'List the scheduled follow-ups with their next fire time and fire count.', {}, [], async () => scheduler.list(), { idempotent: true }),
   defineTool('schedule_remove', 'Remove a scheduled follow-up by id.', { id: { type: 'string' } }, ['id'], async ({ id }) => ({ removed: await scheduler.remove(id) }), { idempotent: true }),
 ];

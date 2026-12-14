@@ -47,6 +47,35 @@ test('events_list reports a pending timer as armed', async (t) => {
   assert.deepEqual((await bus.list()).map((sub) => [sub.source, sub.armed, sub.nextAt]), [['timer', true, 1600000]]);
 });
 
+test('a timer subscription reports the same armed state when created and when listed', async (t) => {
+  const { root, home } = sandbox(t);
+  const bus = busAt(createNodeHost({ root, home }), { now: 1000000 }, recorder().actions);
+  const created = await bus.on({ source: 'timer', every: '10m', action: { type: 'notify', message: 'tick' } });
+  assert.equal(created.armed, true);
+  assert.deepEqual((await bus.list()).map((sub) => sub.armed), [true]);
+  assert.deepEqual((await bus.list()).map((sub) => sub.armed), [true]);
+  const reloaded = busAt(createNodeHost({ root, home }), { now: 1000000 }, recorder().actions);
+  assert.deepEqual((await reloaded.list()).map((sub) => sub.armed), [true]);
+});
+
+test('listing subscriptions does not change them and the returned objects are copies', async (t) => {
+  const { root, home } = sandbox(t);
+  const bus = busAt(createNodeHost({ root, home }), { now: 1000000 }, recorder().actions);
+  await bus.on({ source: 'timer', every: '10m', action: { type: 'notify', message: 'tick' } });
+  const first = await bus.list();
+  first[0].armed = false;
+  first[0].nextAt = null;
+  assert.deepEqual(await bus.list(), [{ ...first[0], armed: true, nextAt: 1600000 }]);
+});
+
+test('everyMs accepts days and weeks alongside seconds, minutes and hours', () => {
+  assert.equal(everyMs('30s'), 30000);
+  assert.equal(everyMs('2h'), 7200000);
+  assert.equal(everyMs('365d'), 365 * 86400000);
+  assert.equal(everyMs('2w'), 14 * 86400000);
+  assert.throws(() => everyMs('1y'), /such as 30s, 10m, 2h, 7d or 2w/);
+});
+
 test('an at timer fires once and is removed; an at in the past still fires on the next tick', async (t) => {
   const { root, home } = sandbox(t);
   const clock = { now: Date.parse('2026-12-13T10:00:00Z') };
