@@ -1,6 +1,6 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -123,6 +123,86 @@ test('sessions persist and gm -p --resume continues one', options, async () => {
     assert.match(JSON.stringify(server.requests[2].body.messages), /second answer/);
     assert.match((await gm(['sessions'], dir)).stdout, /txiki-one {2}3 turns/);
     assert.ok(readdirSync(saved).length > 0);
+  } finally {
+    await server.close();
+  }
+});
+
+test('gm -p reads the prompt from piped standard input', options, async () => {
+  const dir = project('stdin');
+  const server = await startProviderServer([{ text: 'stdin answer' }]);
+  try {
+    const pending = run(binary, flags(dir, server, '-p'), { cwd: dir, env: { PATH: process.env.PATH, HOME: dir, USERPROFILE: dir }, timeout: 60000 });
+    pending.child.stdin.end('prompt from a pipe\n');
+    const { stdout } = await pending;
+    assert.equal(stdout, 'stdin answer\n');
+    assert.match(JSON.stringify(server.requests[0].body.messages), /prompt from a pipe/);
+  } finally {
+    await server.close();
+  }
+});
+
+test('gm mcp serves run_code over stdio', options, async () => {
+  const dir = project('mcp');
+  const messages = [
+    { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+    { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'run_code', arguments: { body: "await write_file({ path: 'mcp.txt', content: 'from mcp' });\nreturn await Bash({ command: 'echo mcp-shell' });" } } },
+  ];
+  const result = spawnSync(binary, ['mcp'], { cwd: dir, env: { PATH: process.env.PATH, HOME: dir, USERPROFILE: dir }, input: `${messages.map((message) => JSON.stringify(message)).join('\n')}\n`, encoding: 'utf8', timeout: 60000 });
+  assert.equal(result.status, 0);
+  const replies = result.stdout.trim().split('\n').map((line) => JSON.parse(line));
+  assert.equal(replies[0].result.serverInfo.name, 'gm-lib');
+  assert.match(replies[1].result.content[0].text, /mcp-shell/);
+  assert.equal(readFileSync(join(dir, 'mcp.txt'), 'utf8'), 'from mcp');
+});
+
+test('run_code bodies import node built-ins, require them, and a Bash timeout kills the process group', options, async () => {
+  const dir = project('modules');
+  const esm = "import { join } from 'node:path';\nconst fs = await import('node:fs');\nfs.writeFileSync('esm.txt', join('a', 'b'));\nreturn [typeof process.pid, Buffer.from('hi').toString('hex')];";
+  const cjs = "const fs = require('fs');\nconst cp = require('node:child_process');\nreturn [fs.readFileSync('esm.txt', 'utf8'), cp.spawnSync('echo', ['sync-spawn'], { encoding: 'utf8' }).stdout];";
+  const slow = "return await Bash({ command: 'sleep 40 & sleep 30', timeout: 1 });";
+  const server = await startProviderServer([
+    { tools: [{ name: 'run_code', args: { format: 'esm', body: esm } }] },
+    { tools: [{ name: 'run_code', args: { body: cjs } }] },
+    { tools: [{ name: 'run_code', args: { body: slow } }] },
+    { text: 'modules done' },
+  ]);
+  try {
+    const { stdout } = await gm(flags(dir, server, '-p', 'go'), dir);
+    assert.equal(stdout, 'modules done\n');
+    const results = server.requests[3].body.messages.filter((message) => message.role === 'tool').map((message) => message.content);
+    assert.match(results[0], /"number","6869"/);
+    assert.match(results[1], /a[\\/]+b/);
+    assert.match(results[1], /sync-spawn/);
+    assert.match(results[2], /TimeoutExpired/);
+  } finally {
+    await server.close();
+  }
+});
+
+const hasScript = process.platform === 'linux' && spawnSync('script', ['--version'], { stdio: 'ignore' }).status === 0;
+
+test('the interactive TUI renders under a pty and exits cleanly', { skip: TJS ? (hasScript ? false : 'needs util-linux script') : options.skip }, async () => {
+  const dir = project('tui');
+  const server = await startProviderServer((body, index) => ({ text: `scripted tui reply ${index}` }));
+  try {
+    const quote = (value) => `'${value}'`;
+    const command = [binary, ...flags(dir, server)].map(quote).join(' ');
+    const child = spawn('script', ['-qefc', command, '/dev/null'], { cwd: dir, env: { PATH: process.env.PATH, HOME: dir, TERM: 'xterm-256color' } });
+    let screen = '';
+    child.stdout.on('data', (chunk) => {
+      screen += chunk;
+    });
+    const finished = new Promise((done) => child.on('close', (code) => done(code)));
+    const until = async (pattern) => {
+      for (let waited = 0; waited < 20000 && !pattern.test(screen); waited += 50) await new Promise((wait) => setTimeout(wait, 50));
+      assert.match(screen, pattern);
+    };
+    await until(/Run \/help for commands/);
+    child.stdin.write('hello there\r');
+    await until(/scripted tui reply 0/);
+    child.stdin.write('/exit\r');
+    assert.equal(await finished, 0);
   } finally {
     await server.close();
   }

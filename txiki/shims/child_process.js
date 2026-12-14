@@ -11,7 +11,14 @@ const modeOf = (stdio, index) => {
   if (value === undefined || value === 'pipe') return 'pipe';
   if (value === 'inherit') return 'inherit';
   if (value === 'ignore' || value === null) return 'ignore';
-  throw new Error('stdio file descriptors are not supported in the txiki build');
+  if (Number.isInteger(value)) return value;
+  throw new Error(`unsupported stdio option ${String(value)}`);
+};
+
+const syncModeOf = (stdio, index) => {
+  const mode = modeOf(stdio, index);
+  if (typeof mode === 'number') throw new Error('spawnSync does not take stdio file descriptors in the txiki build');
+  return mode;
 };
 
 const launch = (command, args, options) => {
@@ -211,9 +218,9 @@ export const spawnSync = (command, args = [], options = {}) => {
     ...(options.input !== undefined ? { input: typeof options.input === 'string' ? new TextEncoder().encode(options.input) : options.input } : {}),
     ...(options.timeout ? { timeout: options.timeout } : {}),
     ...(options.maxBuffer ? { maxBuffer: options.maxBuffer } : {}),
-    stdin: modeOf(stdio, 0),
-    stdout: modeOf(stdio, 1),
-    stderr: modeOf(stdio, 2),
+    stdin: syncModeOf(stdio, 0),
+    stdout: syncModeOf(stdio, 1),
+    stderr: syncModeOf(stdio, 2),
   });
   if (raw.error) {
     const error = Object.assign(new Error(`spawnSync ${command} ${raw.error}`), { code: raw.error, errno: raw.error, syscall: `spawnSync ${command}`, path: String(command), spawnargs: args });

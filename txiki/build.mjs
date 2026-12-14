@@ -25,6 +25,8 @@ const BUILTINS = {
   buffer: 'buffer.js',
 };
 
+const DYNAMIC_BODY_IMPORT = '(await import(pathToFileURL(bodyFile).href)';
+
 const usage = 'usage: node txiki/build.mjs --tjs <path to a tjs executable> --out <output file> [--keep-bundle <file>]';
 
 const parseArgs = (argv) => {
@@ -61,10 +63,14 @@ const shimPlugin = {
     build.onResolve({ filter: /^tjs:/ }, (args) => ({ path: args.path, external: true }));
     build.onLoad({ filter: /\.js$/ }, (args) => {
       if (args.path.startsWith(shims)) return undefined;
-      const text = readFileSync(args.path, 'utf8');
-      if (!text.includes('import.meta.url')) return undefined;
+      let text = readFileSync(args.path, 'utf8');
       const virtual = `${VIRTUAL_ROOT}${relative(root, args.path).split(sep).join('/')}`;
-      return { contents: text.replaceAll('import.meta.url', JSON.stringify(virtual)), loader: 'js' };
+      text = text.replaceAll('import.meta.url', JSON.stringify(virtual));
+      if (args.path.endsWith(`${sep}run-code.js`) && args.path.includes(`${sep}node${sep}`)) {
+        if (!text.includes(DYNAMIC_BODY_IMPORT)) throw new Error(`${args.path}: the run_code body import changed; update txiki/build.mjs`);
+        text = text.replace(DYNAMIC_BODY_IMPORT, `(await (await import('node:module')).importModule(pathToFileURL(bodyFile).href)`);
+      }
+      return { contents: text, loader: 'js' };
     });
   },
 };

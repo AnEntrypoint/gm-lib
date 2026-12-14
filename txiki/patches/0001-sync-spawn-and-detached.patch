@@ -11,7 +11,7 @@ index 9fd846c..8726728 100644
      src/mod_udp.c
      src/url.c
 diff --git a/src/mod_process.c b/src/mod_process.c
-index ef421f3..8dea409 100644
+index ef421f3..80c9303 100644
 --- a/src/mod_process.c
 +++ b/src/mod_process.c
 @@ -297,6 +297,16 @@ static JSValue tjs_spawn(JSContext *ctx, JSValue this_val, int argc, JSValue *ar
@@ -31,7 +31,52 @@ index ef421f3..8dea409 100644
          /* uid */
          JSValue js_uid = JS_GetPropertyStr(ctx, arg1, "uid");
          if (JS_IsException(js_uid)) {
-@@ -525,7 +535,11 @@ static JSValue tjs_kill(JSContext *ctx, JSValue this_val, int argc, JSValue *arg
+@@ -336,6 +346,14 @@ static JSValue tjs_spawn(JSContext *ctx, JSValue this_val, int argc, JSValue *ar
+             if (stream) {
+                 stdio[0].flags = UV_CREATE_PIPE | UV_READABLE_PIPE;
+                 stdio[0].data.stream = stream;
++            } else if (JS_IsNumber(js_stdin)) {
++                int32_t fd;
++                if (JS_ToInt32(ctx, &fd, js_stdin)) {
++                    JS_FreeValue(ctx, js_stdin);
++                    goto fail;
++                }
++                stdio[0].flags = UV_INHERIT_FD;
++                stdio[0].data.fd = fd;
+             } else if (JS_IsString(js_stdin)) {
+                 const char *in = JS_ToCString(ctx, js_stdin);
+                 if (strcmp(in, "inherit") == 0) {
+@@ -355,6 +373,14 @@ static JSValue tjs_spawn(JSContext *ctx, JSValue this_val, int argc, JSValue *ar
+             if (stream) {
+                 stdio[1].flags = UV_CREATE_PIPE | UV_WRITABLE_PIPE;
+                 stdio[1].data.stream = stream;
++            } else if (JS_IsNumber(js_stdout)) {
++                int32_t fd;
++                if (JS_ToInt32(ctx, &fd, js_stdout)) {
++                    JS_FreeValue(ctx, js_stdout);
++                    goto fail;
++                }
++                stdio[1].flags = UV_INHERIT_FD;
++                stdio[1].data.fd = fd;
+             } else if (JS_IsString(js_stdout)) {
+                 const char *out = JS_ToCString(ctx, js_stdout);
+                 if (strcmp(out, "inherit") == 0) {
+@@ -374,6 +400,14 @@ static JSValue tjs_spawn(JSContext *ctx, JSValue this_val, int argc, JSValue *ar
+             if (stream) {
+                 stdio[2].flags = UV_CREATE_PIPE | UV_WRITABLE_PIPE;
+                 stdio[2].data.stream = stream;
++            } else if (JS_IsNumber(js_stderr)) {
++                int32_t fd;
++                if (JS_ToInt32(ctx, &fd, js_stderr)) {
++                    JS_FreeValue(ctx, js_stderr);
++                    goto fail;
++                }
++                stdio[2].flags = UV_INHERIT_FD;
++                stdio[2].data.fd = fd;
+             } else if (JS_IsString(js_stderr)) {
+                 const char *err = JS_ToCString(ctx, js_stderr);
+                 if (strcmp(err, "inherit") == 0) {
+@@ -525,7 +559,11 @@ static JSValue tjs_kill(JSContext *ctx, JSValue this_val, int argc, JSValue *arg
      }
  
      int sig_num = SIGTERM;
