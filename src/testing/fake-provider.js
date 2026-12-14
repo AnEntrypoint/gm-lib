@@ -62,7 +62,7 @@ export const startProviderServer = async (steps) => {
   return { url: `http://127.0.0.1:${server.address().port}/v1`, requests: provider.requests, close: () => new Promise((resolve) => server.close(resolve)) };
 };
 
-export const requestView = ({ body, headers }) => ({
+export const requestView = ({ body, headers = {} }) => ({
   authorization: headers.authorization ?? '',
   model: body.model,
   tools: (body.tools ?? []).map((tool) => tool.function?.name),
