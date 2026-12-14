@@ -17,6 +17,7 @@ export { createBashTool, createAskTool, BASH_DESCRIPTION } from './core/shell-to
 export { createRunCodeTool } from './core/run-code.js';
 export { createRun, newRunId, schemaHash, MAX_FINISH_REFUSALS, VERIFICATION_MODES } from './core/run.js';
 export { ORCHESTRATE_RULES } from './core/orchestrate.js';
+export { SUPERAGENT_TOOLS, PEER_NAME, createSuperagentTools } from './core/superagent-tools.js';
 export { createEphemeral } from './core/ephemeral.js';
 export { consoleSink, plainValue, wrapBody, gmModuleId, gmRunId, verbScope } from './core/code-source.js';
 export { createAgentTool, visibleTools, PROFILES } from './core/subagent.js';
