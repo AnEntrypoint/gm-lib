@@ -17,7 +17,7 @@ const SRC = fileURLToPath(new URL('../src', import.meta.url));
 
 const fixture = (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gm-lib-super-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const home = join(dir, 'home');
   const project = join(dir, 'alpha');
   const ws = join(dir, 'ws');

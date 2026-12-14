@@ -8,7 +8,7 @@ import { createNodeHost } from '../src/node/index.js';
 
 test('the firing log rotates to one previous file when it reaches its size limit, so it stays bounded', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gm-lib-events-log-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   mkdirSync(join(dir, 'h'));
   const host = createNodeHost({ root: dir, home: join(dir, 'h') });
   const path = join(dir, 'h', 'events.json');

@@ -19,7 +19,7 @@ const until = async (check, ms = 5000) => {
 
 test('the TUI renders a turn with a tool call to a terminal and exits on /quit', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gm-lib-tui-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const provider = scriptedProvider([{ tools: [{ name: 'Bash', args: { command: 'echo rendered' } }] }, { text: 'The **answer** is here.' }]);
   const host = createNodeHost({ root: dir, home: dir, fetch: provider.fetch });
   let screen = '';

@@ -15,7 +15,7 @@ const BIN = fileURLToPath(new URL('../bin/gm.js', import.meta.url));
 
 const sandbox = (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gm-lib-hub-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   mkdirSync(join(dir, 'home'));
   mkdirSync(join(dir, 'ws'));
   mkdirSync(join(dir, 'sessions'));

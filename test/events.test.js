@@ -8,7 +8,7 @@ import { createNodeHost } from '../src/node/index.js';
 
 const sandbox = (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gm-lib-events-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   mkdirSync(join(dir, 'home'));
   mkdirSync(join(dir, 'ws'));
   return { root: join(dir, 'ws'), home: join(dir, 'home') };

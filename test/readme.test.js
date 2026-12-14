@@ -23,7 +23,7 @@ test('every gm command in a sh block of the README runs green in a clean directo
   const commands = shellCommands();
   assert.ok(commands.includes('gm --version') && commands.includes('gm check'));
   const dir = mkdtempSync(join(tmpdir(), 'gm-lib-readme-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const workspace = join(dir, 'clean');
   mkdirSync(workspace);
   const env = { PATH: process.env.PATH, HOME: join(dir, 'home'), USERPROFILE: join(dir, 'home') };
@@ -38,7 +38,7 @@ test('every gm command in a sh block of the README runs green in a clean directo
 
 test('the packed package installs from its tarball and its bin runs', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gm-lib-pack-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const packed = await run(NPM, ['pack', '--pack-destination', dir, '--silent'], { cwd: ROOT, shell: IS_WIN });
   const tarball = join(dir, packed.stdout.trim().split('\n').at(-1));
   const prefix = join(dir, 'prefix');

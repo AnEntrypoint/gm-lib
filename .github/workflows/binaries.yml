@@ -17,14 +17,13 @@ jobs:
   build:
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
-    container: ${{ matrix.container }}
     continue-on-error: ${{ matrix.experimental || false }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { target: linux-x64, runner: ubuntu-latest, container: 'alpine:3.22', tjs: build/tjs, ext: '' }
-          - { target: linux-arm64, runner: ubuntu-24.04-arm, container: 'alpine:3.22', tjs: build/tjs, ext: '' }
+          - { target: linux-x64, runner: ubuntu-latest, tjs: build/tjs, ext: '' }
+          - { target: linux-arm64, runner: ubuntu-24.04-arm, tjs: build/tjs, ext: '' }
           - { target: macos-arm64, runner: macos-15, tjs: build/tjs, ext: '' }
           - { target: macos-x64, runner: macos-15-intel, tjs: build/tjs, ext: '' }
           - { target: windows-x64, runner: windows-latest, tjs: build/Release/tjs.exe, ext: .exe }
@@ -33,15 +32,9 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Install Alpine packages
-        if: matrix.container
-        shell: sh
-        run: apk add --no-cache bash git build-base cmake linux-headers nodejs npm tar zstd
-
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
-        if: ${{ !matrix.container }}
         with:
           node-version: 24
 
@@ -50,29 +43,18 @@ jobs:
         uses: actions/cache@v4
         with:
           path: txiki.js/${{ matrix.tjs }}
-          key: tjs-${{ matrix.target }}-${{ env.TXIKI_REF }}-${{ hashFiles('txiki/patches/**', '.github/workflows/binaries.yml') }}
+          key: tjs-${{ matrix.target }}-${{ env.TXIKI_REF }}-${{ hashFiles('txiki/patches/**', 'txiki/build-runtime.sh') }}
+
+      - name: Build the txiki runtime (static, in Alpine)
+        if: steps.runtime.outputs.cache-hit != 'true' && startsWith(matrix.target, 'linux-')
+        run: |
+          docker run --rm -e TXIKI_REPO -e TXIKI_REF -v "$PWD":/w -w /w alpine:3.22 sh -c '
+            apk add --no-cache bash git build-base cmake linux-headers &&
+            bash txiki/build-runtime.sh ${{ matrix.target }}'
 
       - name: Build the txiki runtime
-        if: steps.runtime.outputs.cache-hit != 'true'
-        run: |
-          git init txiki.js
-          cd txiki.js
-          git config core.autocrlf false
-          git fetch --depth 1 "$TXIKI_REPO" "$TXIKI_REF"
-          git checkout --detach FETCH_HEAD
-          git submodule update --init --recursive --depth 1 --jobs 4
-          if ls ../txiki/patches/*.patch >/dev/null 2>&1; then
-            for patch in ../txiki/patches/*.patch; do git apply --ignore-whitespace "$patch"; done
-          fi
-          flags="-DCMAKE_BUILD_TYPE=Release -DBUILD_WITH_FFI=OFF -DBUILD_WITH_WASM=OFF -DBUILD_WITH_STRIP=ON"
-          case "${{ matrix.target }}" in
-            linux-*) flags="$flags -DCMAKE_EXE_LINKER_FLAGS=-static" ;;
-            macos-*) flags="$flags -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0" ;;
-            windows-x64) flags="$flags -A x64" ;;
-            windows-arm64) flags="$flags -A ARM64" ;;
-          esac
-          cmake -B build $flags
-          cmake --build build --config Release --parallel 4
+        if: steps.runtime.outputs.cache-hit != 'true' && !startsWith(matrix.target, 'linux-')
+        run: bash txiki/build-runtime.sh "${{ matrix.target }}"
 
       - name: Build gm
         run: |

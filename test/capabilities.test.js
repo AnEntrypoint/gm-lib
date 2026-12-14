@@ -12,7 +12,7 @@ const NAMED_VERBS = ['schedule_add', 'schedule_list', 'schedule_remove', 'row_ad
 
 const sandbox = (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gm-lib-capabilities-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   mkdirSync(join(dir, 'home'));
   mkdirSync(join(dir, 'ws'));
   return { root: join(dir, 'ws'), home: join(dir, 'home') };
