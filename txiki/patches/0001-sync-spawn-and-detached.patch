@@ -1,0 +1,768 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 9fd846c..8726728 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -160,6 +160,7 @@ add_library(tjs STATIC
+     src/mod_tls.c
+     src/ed25519.c
+     src/webcrypto.c
++    src/mod_sync.c
+     src/mod_sys.c
+     src/mod_udp.c
+     src/url.c
+diff --git a/src/mod_process.c b/src/mod_process.c
+index ef421f3..8dea409 100644
+--- a/src/mod_process.c
++++ b/src/mod_process.c
+@@ -297,6 +297,16 @@ static JSValue tjs_spawn(JSContext *ctx, JSValue this_val, int argc, JSValue *ar
+         }
+         JS_FreeValue(ctx, js_cwd);
+ 
++        /* detached */
++        JSValue js_detached = JS_GetPropertyStr(ctx, arg1, "detached");
++        if (JS_IsException(js_detached)) {
++            goto fail;
++        }
++        if (JS_ToBool(ctx, js_detached) > 0) {
++            options.flags |= UV_PROCESS_DETACHED;
++        }
++        JS_FreeValue(ctx, js_detached);
++
+         /* uid */
+         JSValue js_uid = JS_GetPropertyStr(ctx, arg1, "uid");
+         if (JS_IsException(js_uid)) {
+@@ -525,7 +535,11 @@ static JSValue tjs_kill(JSContext *ctx, JSValue this_val, int argc, JSValue *arg
+     }
+ 
+     int sig_num = SIGTERM;
+-    if (!JS_IsUndefined(argv[1])) {
++    if (JS_IsNumber(argv[1])) {
++        if (JS_ToInt32(ctx, &sig_num, argv[1])) {
++            return JS_EXCEPTION;
++        }
++    } else if (!JS_IsUndefined(argv[1])) {
+         const char *sig_str = JS_ToCString(ctx, argv[1]);
+         sig_num = tjs_getsignum(sig_str);
+         JS_FreeCString(ctx, sig_str);
+diff --git a/src/mod_sync.c b/src/mod_sync.c
+new file mode 100644
+index 0000000..3f1f30d
+--- /dev/null
++++ b/src/mod_sync.c
+@@ -0,0 +1,691 @@
++/*
++ * txiki.js
++ *
++ * Synchronous filesystem, process and sleep primitives exposed as `tjs.sync`.
++ * They run libuv requests with a NULL callback (or a private loop for
++ * spawnSync), so they work the same on every platform libuv supports.
++ */
++
++#include "private.h"
++#include "utils.h"
++
++#include <stdlib.h>
++#include <string.h>
++#include <uv.h>
++
++#define SYNC_PATH_ARG(i, name)                                                                                         \
++    const char *name = JS_ToCString(ctx, argv[i]);                                                                     \
++    if (!name) {                                                                                                       \
++        return JS_EXCEPTION;                                                                                           \
++    }
++
++static JSValue sync_stat_object(JSContext *ctx, const uv_stat_t *st) {
++    JSValue obj = JS_NewObject(ctx);
++#define NUM(js, field) JS_DefinePropertyValueStr(ctx, obj, js, JS_NewFloat64(ctx, (double) st->field), JS_PROP_C_W_E)
++#define MS(js, field)                                                                                                  \
++    JS_DefinePropertyValueStr(ctx,                                                                                     \
++                              obj,                                                                                     \
++                              js,                                                                                      \
++                              JS_NewFloat64(ctx, (double) st->field.tv_sec * 1000.0 + (double) st->field.tv_nsec / 1e6), \
++                              JS_PROP_C_W_E)
++    NUM("dev", st_dev);
++    NUM("mode", st_mode);
++    NUM("nlink", st_nlink);
++    NUM("uid", st_uid);
++    NUM("gid", st_gid);
++    NUM("rdev", st_rdev);
++    NUM("ino", st_ino);
++    NUM("size", st_size);
++    NUM("blksize", st_blksize);
++    NUM("blocks", st_blocks);
++    MS("atimeMs", st_atim);
++    MS("mtimeMs", st_mtim);
++    MS("ctimeMs", st_ctim);
++    MS("birthtimeMs", st_birthtim);
++#undef NUM
++#undef MS
++    return obj;
++}
++
++static JSValue sync_stat(JSContext *ctx, JSValue this_val, int argc, JSValue *argv, int magic) {
++    uv_fs_t req;
++    int r;
++    if (magic == 2) {
++        int32_t fd;
++        if (JS_ToInt32(ctx, &fd, argv[0])) {
++            return JS_EXCEPTION;
++        }
++        r = uv_fs_fstat(NULL, &req, fd, NULL);
++    } else {
++        SYNC_PATH_ARG(0, path)
++        r = magic ? uv_fs_lstat(NULL, &req, path, NULL) : uv_fs_stat(NULL, &req, path, NULL);
++        JS_FreeCString(ctx, path);
++    }
++    if (r != 0) {
++        uv_fs_req_cleanup(&req);
++        return tjs_throw_errno(ctx, r);
++    }
++    JSValue ret = sync_stat_object(ctx, &req.statbuf);
++    uv_fs_req_cleanup(&req);
++    return ret;
++}
++
++static JSValue sync_open(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
++    SYNC_PATH_ARG(0, path)
++    int32_t flags = 0;
++    int32_t mode = 0666;
++    if (JS_ToInt32(ctx, &flags, argv[1]) || (!JS_IsUndefined(argv[2]) && JS_ToInt32(ctx, &mode, argv[2]))) {
++        JS_FreeCString(ctx, path);
++        return JS_EXCEPTION;
++    }
++    uv_fs_t req;
++    int r = uv_fs_open(NULL, &req, path, flags, mode, NULL);
++    JS_FreeCString(ctx, path);
++    uv_fs_req_cleanup(&req);
++    if (r < 0) {
++        return tjs_throw_errno(ctx, r);
++    }
++    return JS_NewInt32(ctx, r);
++}
++
++static JSValue sync_close(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
++    int32_t fd;
++    if (JS_ToInt32(ctx, &fd, argv[0])) {
++        return JS_EXCEPTION;
++    }
++    uv_fs_t req;
++    int r = uv_fs_close(NULL, &req, fd, NULL);
++    uv_fs_req_cleanup(&req);
++    if (r != 0) {
++        return tjs_throw_errno(ctx, r);
++    }
++    return JS_UNDEFINED;
++}
++
++static JSValue sync_rw(JSContext *ctx, JSValue this_val, int argc, JSValue *argv, int magic) {
++    int32_t fd;
++    if (JS_ToInt32(ctx, &fd, argv[0])) {
++        return JS_EXCEPTION;
++    }
++    size_t size;
++    uint8_t *data = JS_GetUint8Array(ctx, &size, argv[1]);
++    if (!data && size != 0) {
++        return JS_EXCEPTION;
++    }
++    int64_t offset = 0;
++    int64_t length = (int64_t) size;
++    int64_t pos = -1;
++    if (!JS_IsUndefined(argv[2]) && JS_ToInt64(ctx, &offset, argv[2])) {
++        return JS_EXCEPTION;
++    }
++    if (!JS_IsUndefined(argv[3]) && JS_ToInt64(ctx, &length, argv[3])) {
++        return JS_EXCEPTION;
++    }
++    if (!JS_IsUndefined(argv[4]) && !JS_IsNull(argv[4]) && JS_ToInt64(ctx, &pos, argv[4])) {
++        return JS_EXCEPTION;
++    }
++    if (offset < 0 || length < 0 || (size_t) offset > size || (size_t) length > size - (size_t) offset) {
++        return JS_ThrowRangeError(ctx, "offset and length are out of range");
++    }
++    uv_buf_t buf = uv_buf_init((char *) data + offset, (unsigned int) length);
++    uv_fs_t req;
++    int r = magic ? uv_fs_write(NULL, &req, fd, &buf, 1, pos, NULL) : uv_fs_read(NULL, &req, fd, &buf, 1, pos, NULL);
++    uv_fs_req_cleanup(&req);
++    if (r < 0) {
++        return tjs_throw_errno(ctx, r);
++    }
++    return JS_NewInt32(ctx, r);
++}
++
++static JSValue sync_readdir(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
++    SYNC_PATH_ARG(0, path)
++    uv_fs_t req;
++    int r = uv_fs_scandir(NULL, &req, path, 0, NULL);
++    JS_FreeCString(ctx, path);
++    if (r < 0) {
++        uv_fs_req_cleanup(&req);
++        return tjs_throw_errno(ctx, r);
++    }
++    JSValue arr = JS_NewArray(ctx);
++    uv_dirent_t ent;
++    uint32_t index = 0;
++    while (uv_fs_scandir_next(&req, &ent) != UV_EOF) {
++        JSValue pair = JS_NewArray(ctx);
++        JS_SetPropertyUint32(ctx, pair, 0, JS_NewString(ctx, ent.name));
++        JS_SetPropertyUint32(ctx, pair, 1, JS_NewInt32(ctx, ent.type));
++        JS_SetPropertyUint32(ctx, arr, index++, pair);
++    }
++    uv_fs_req_cleanup(&req);
++    return arr;
++}
++
++static JSValue sync_path_op(JSContext *ctx, JSValue this_val, int argc, JSValue *argv, int magic) {
++    SYNC_PATH_ARG(0, path)
++    int32_t mode = magic == 0 ? 0777 : 0;
++    if (magic == 0 || magic == 5) {
++        if (!JS_IsUndefined(argv[1]) && JS_ToInt32(ctx, &mode, argv[1])) {
++            JS_FreeCString(ctx, path);
++            return JS_EXCEPTION;
++        }
++    }
++    uv_fs_t req;
++    int r;
++    switch (magic) {
++        case 0:
++            r = uv_fs_mkdir(NULL, &req, path, mode, NULL);
++            break;
++        case 1:
++            r = uv_fs_rmdir(NULL, &req, path, NULL);
++            break;
++        case 2:
++            r = uv_fs_unlink(NULL, &req, path, NULL);
++            break;
++        case 3:
++            r = uv_fs_realpath(NULL, &req, path, NULL);
++            break;
++        case 4:
++            r = uv_fs_readlink(NULL, &req, path, NULL);
++            break;
++        case 5:
++            r = uv_fs_chmod(NULL, &req, path, mode, NULL);
++            break;
++        default:
++            r = uv_fs_mkdtemp(NULL, &req, path, NULL);
++            break;
++    }
++    JS_FreeCString(ctx, path);
++    if (r != 0) {
++        uv_fs_req_cleanup(&req);
++        return tjs_throw_errno(ctx, r);
++    }
++    JSValue ret = JS_UNDEFINED;
++    if (magic == 3 || magic == 4) {
++        ret = JS_NewString(ctx, (const char *) req.ptr);
++    } else if (magic == 6) {
++        ret = JS_NewString(ctx, req.path);
++    }
++    uv_fs_req_cleanup(&req);
++    return ret;
++}
++
++static JSValue sync_rename(JSContext *ctx, JSValue this_val, int argc, JSValue *argv, int magic) {
++    SYNC_PATH_ARG(0, from)
++    const char *to = JS_ToCString(ctx, argv[1]);
++    if (!to) {
++        JS_FreeCString(ctx, from);
++        return JS_EXCEPTION;
++    }
++    uv_fs_t req;
++    int r = magic ? uv_fs_symlink(NULL, &req, from, to, 0, NULL) : uv_fs_rename(NULL, &req, from, to, NULL);
++    JS_FreeCString(ctx, from);
++    JS_FreeCString(ctx, to);
++    uv_fs_req_cleanup(&req);
++    if (r != 0) {
++        return tjs_throw_errno(ctx, r);
++    }
++    return JS_UNDEFINED;
++}
++
++static JSValue sync_sleep(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
++    int64_t ms;
++    if (JS_ToInt64(ctx, &ms, argv[0])) {
++        return JS_EXCEPTION;
++    }
++    if (ms > 0) {
++        uv_sleep((unsigned int) ms);
++    }
++    return JS_UNDEFINED;
++}
++
++static JSValue sync_isatty(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
++    int32_t fd;
++    if (JS_ToInt32(ctx, &fd, argv[0])) {
++        return JS_EXCEPTION;
++    }
++    return JS_NewBool(ctx, uv_guess_handle(fd) == UV_TTY);
++}
++
++static JSValue sync_uname(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
++    uv_utsname_t u;
++    int r = uv_os_uname(&u);
++    if (r != 0) {
++        return tjs_throw_errno(ctx, r);
++    }
++    JSValue obj = JS_NewObject(ctx);
++    JS_DefinePropertyValueStr(ctx, obj, "sysname", JS_NewString(ctx, u.sysname), JS_PROP_C_W_E);
++    JS_DefinePropertyValueStr(ctx, obj, "release", JS_NewString(ctx, u.release), JS_PROP_C_W_E);
++    JS_DefinePropertyValueStr(ctx, obj, "machine", JS_NewString(ctx, u.machine), JS_PROP_C_W_E);
++    return obj;
++}
++
++static JSValue sync_memory(JSContext *ctx, JSValue this_val, int argc, JSValue *argv, int magic) {
++    return JS_NewFloat64(ctx, (double) (magic ? uv_get_total_memory() : uv_get_free_memory()));
++}
++
++typedef struct {
++    uv_pipe_t pipe;
++    uv_write_t write_req;
++    char *buf;
++    size_t len;
++    size_t cap;
++    size_t max;
++    bool overflow;
++    bool open;
++} SyncPipe;
++
++typedef struct {
++    uv_process_t proc;
++    uv_timer_t timer;
++    SyncPipe out;
++    SyncPipe err;
++    SyncPipe in;
++    int64_t status;
++    int term_signal;
++    bool exited;
++    bool timed_out;
++    bool timer_open;
++    bool proc_open;
++    bool has_input;
++    uv_buf_t input;
++} SyncSpawn;
++
++static void sync_pipe_close_cb(uv_handle_t *h) {
++    (void) h;
++}
++
++static void sync_pipe_alloc_cb(uv_handle_t *h, size_t suggested, uv_buf_t *buf) {
++    SyncPipe *p = h->data;
++    if (p->len == p->cap) {
++        size_t cap = p->cap ? p->cap * 2 : 16384;
++        char *nb = realloc(p->buf, cap);
++        if (!nb) {
++            *buf = uv_buf_init(NULL, 0);
++            return;
++        }
++        p->buf = nb;
++        p->cap = cap;
++    }
++    *buf = uv_buf_init(p->buf + p->len, (unsigned int) (p->cap - p->len));
++}
++
++static void sync_pipe_read_cb(uv_stream_t *s, ssize_t nread, const uv_buf_t *buf) {
++    SyncPipe *p = s->data;
++    if (nread > 0) {
++        p->len += (size_t) nread;
++        if (p->max && p->len > p->max) {
++            p->overflow = true;
++            p->len = p->max;
++            uv_read_stop(s);
++            p->open = false;
++            uv_close((uv_handle_t *) s, sync_pipe_close_cb);
++        }
++        return;
++    }
++    if (nread < 0 && p->open) {
++        p->open = false;
++        uv_close((uv_handle_t *) s, sync_pipe_close_cb);
++    }
++}
++
++static void sync_in_write_cb(uv_write_t *req, int status) {
++    SyncPipe *p = req->data;
++    (void) status;
++    if (p->open) {
++        p->open = false;
++        uv_close((uv_handle_t *) &p->pipe, sync_pipe_close_cb);
++    }
++}
++
++static void sync_timer_close_cb(uv_handle_t *h) {
++    (void) h;
++}
++
++static void sync_exit_cb(uv_process_t *proc, int64_t status, int term_signal) {
++    SyncSpawn *s = proc->data;
++    s->exited = true;
++    s->status = status;
++    s->term_signal = term_signal;
++    s->proc_open = false;
++    uv_close((uv_handle_t *) proc, sync_pipe_close_cb);
++    if (s->timer_open) {
++        s->timer_open = false;
++        uv_timer_stop(&s->timer);
++        uv_close((uv_handle_t *) &s->timer, sync_timer_close_cb);
++    }
++}
++
++static void sync_timeout_cb(uv_timer_t *t) {
++    SyncSpawn *s = t->data;
++    s->timed_out = true;
++    if (s->proc_open) {
++        uv_process_kill(&s->proc, SIGKILL);
++    }
++}
++
++static void sync_free_strv(char **v) {
++    if (!v) {
++        return;
++    }
++    for (char **p = v; *p; p++) {
++        free(*p);
++    }
++    free(v);
++}
++
++static char **sync_array_to_strv(JSContext *ctx, JSValue arr) {
++    JSValue jlen = JS_GetPropertyStr(ctx, arr, "length");
++    uint32_t len;
++    if (JS_ToUint32(ctx, &len, jlen)) {
++        JS_FreeValue(ctx, jlen);
++        return NULL;
++    }
++    JS_FreeValue(ctx, jlen);
++    char **v = calloc(len + 1, sizeof(char *));
++    if (!v) {
++        return NULL;
++    }
++    for (uint32_t i = 0; i < len; i++) {
++        JSValue item = JS_GetPropertyUint32(ctx, arr, i);
++        const char *str = JS_ToCString(ctx, item);
++        JS_FreeValue(ctx, item);
++        if (!str) {
++            sync_free_strv(v);
++            return NULL;
++        }
++        v[i] = strdup(str);
++        JS_FreeCString(ctx, str);
++    }
++    return v;
++}
++
++static char **sync_env_to_strv(JSContext *ctx, JSValue env) {
++    JSPropertyEnum *tab;
++    uint32_t len;
++    if (JS_GetOwnPropertyNames(ctx, &tab, &len, env, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY)) {
++        return NULL;
++    }
++    char **v = calloc(len + 1, sizeof(char *));
++    if (!v) {
++        JS_FreePropertyEnum(ctx, tab, len);
++        return NULL;
++    }
++    for (uint32_t i = 0; i < len; i++) {
++        JSValue prop = JS_GetProperty(ctx, env, tab[i].atom);
++        const char *key = JS_AtomToCString(ctx, tab[i].atom);
++        const char *value = JS_ToCString(ctx, prop);
++        JS_FreeValue(ctx, prop);
++        if (!key || !value) {
++            if (key) {
++                JS_FreeCString(ctx, key);
++            }
++            if (value) {
++                JS_FreeCString(ctx, value);
++            }
++            JS_FreePropertyEnum(ctx, tab, len);
++            sync_free_strv(v);
++            return NULL;
++        }
++        size_t n = strlen(key) + strlen(value) + 2;
++        v[i] = malloc(n);
++        snprintf(v[i], n, "%s=%s", key, value);
++        JS_FreeCString(ctx, key);
++        JS_FreeCString(ctx, value);
++    }
++    JS_FreePropertyEnum(ctx, tab, len);
++    return v;
++}
++
++static int sync_stdio_mode(JSContext *ctx, JSValue opts, const char *name, int dflt) {
++    JSValue v = JS_GetPropertyStr(ctx, opts, name);
++    int mode = dflt;
++    if (JS_IsString(v)) {
++        const char *s = JS_ToCString(ctx, v);
++        if (s) {
++            mode = strcmp(s, "inherit") == 0 ? 1 : strcmp(s, "ignore") == 0 ? 2 : 0;
++            JS_FreeCString(ctx, s);
++        }
++    }
++    JS_FreeValue(ctx, v);
++    return mode;
++}
++
++static JSValue sync_spawn(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
++    if (!JS_IsArray(argv[0])) {
++        return JS_ThrowTypeError(ctx, "expected argument 1 to be an array");
++    }
++    JSValue opts = JS_IsObject(argv[1]) ? JS_DupValue(ctx, argv[1]) : JS_NewObject(ctx);
++    JSValue result = JS_EXCEPTION;
++    char **args = sync_array_to_strv(ctx, argv[0]);
++    char **env = NULL;
++    char *cwd = NULL;
++    SyncSpawn *s = NULL;
++    uv_loop_t loop;
++    bool loop_ready = false;
++
++    if (!args || !args[0]) {
++        if (args) {
++            JS_ThrowTypeError(ctx, "expected a program name");
++        }
++        goto done;
++    }
++
++    JSValue jenv = JS_GetPropertyStr(ctx, opts, "env");
++    if (JS_IsObject(jenv)) {
++        env = sync_env_to_strv(ctx, jenv);
++        if (!env) {
++            JS_FreeValue(ctx, jenv);
++            goto done;
++        }
++    }
++    JS_FreeValue(ctx, jenv);
++
++    JSValue jcwd = JS_GetPropertyStr(ctx, opts, "cwd");
++    if (JS_IsString(jcwd)) {
++        const char *c = JS_ToCString(ctx, jcwd);
++        if (c) {
++            cwd = strdup(c);
++            JS_FreeCString(ctx, c);
++        }
++    }
++    JS_FreeValue(ctx, jcwd);
++
++    int64_t timeout = 0;
++    int64_t max_buffer = 0;
++    JSValue jt = JS_GetPropertyStr(ctx, opts, "timeout");
++    if (JS_IsNumber(jt)) {
++        JS_ToInt64(ctx, &timeout, jt);
++    }
++    JS_FreeValue(ctx, jt);
++    JSValue jm = JS_GetPropertyStr(ctx, opts, "maxBuffer");
++    if (JS_IsNumber(jm)) {
++        JS_ToInt64(ctx, &max_buffer, jm);
++    }
++    JS_FreeValue(ctx, jm);
++    JSValue jd = JS_GetPropertyStr(ctx, opts, "detached");
++    bool detached = JS_ToBool(ctx, jd) > 0;
++    JS_FreeValue(ctx, jd);
++
++    s = calloc(1, sizeof(*s));
++    if (!s) {
++        JS_ThrowOutOfMemory(ctx);
++        goto done;
++    }
++    s->out.max = (size_t) max_buffer;
++    s->err.max = (size_t) max_buffer;
++
++    JSValue jin = JS_GetPropertyStr(ctx, opts, "input");
++    size_t in_size = 0;
++    uint8_t *in_data = NULL;
++    if (!JS_IsUndefined(jin) && !JS_IsNull(jin)) {
++        in_data = JS_GetUint8Array(ctx, &in_size, jin);
++        if (!in_data && in_size != 0) {
++            JS_FreeValue(ctx, jin);
++            goto done;
++        }
++        s->has_input = true;
++        s->input = uv_buf_init(malloc(in_size ? in_size : 1), (unsigned int) in_size);
++        if (in_size) {
++            memcpy(s->input.base, in_data, in_size);
++        }
++    }
++    JS_FreeValue(ctx, jin);
++
++    int in_mode = s->has_input ? 3 : sync_stdio_mode(ctx, opts, "stdin", 2);
++    int out_mode = sync_stdio_mode(ctx, opts, "stdout", 3);
++    int err_mode = sync_stdio_mode(ctx, opts, "stderr", 3);
++
++    CHECK_EQ(uv_loop_init(&loop), 0);
++    loop_ready = true;
++
++    uv_process_options_t options;
++    memset(&options, 0, sizeof(options));
++    options.file = args[0];
++    options.args = args;
++    options.env = env;
++    options.cwd = cwd;
++    options.exit_cb = sync_exit_cb;
++    if (detached) {
++        options.flags |= UV_PROCESS_DETACHED;
++    }
++
++    uv_stdio_container_t stdio[3];
++    uv_pipe_t *pipes[3] = { &s->in.pipe, &s->out.pipe, &s->err.pipe };
++    int modes[3] = { in_mode, out_mode, err_mode };
++    SyncPipe *sp[3] = { &s->in, &s->out, &s->err };
++    for (int i = 0; i < 3; i++) {
++        if (modes[i] == 1) {
++            stdio[i].flags = UV_INHERIT_FD;
++            stdio[i].data.fd = i;
++        } else if (modes[i] == 2) {
++            stdio[i].flags = UV_IGNORE;
++        } else {
++            CHECK_EQ(uv_pipe_init(&loop, pipes[i], 0), 0);
++            pipes[i]->data = sp[i];
++            sp[i]->open = true;
++            stdio[i].flags = (uv_stdio_flags) (UV_CREATE_PIPE | (i == 0 ? UV_READABLE_PIPE : UV_WRITABLE_PIPE));
++            stdio[i].data.stream = (uv_stream_t *) pipes[i];
++        }
++    }
++    options.stdio = stdio;
++    options.stdio_count = 3;
++
++    s->proc.data = s;
++    int r = uv_spawn(&loop, &s->proc, &options);
++    if (r != 0) {
++        uv_close((uv_handle_t *) &s->proc, sync_pipe_close_cb);
++        for (int i = 0; i < 3; i++) {
++            if (sp[i]->open) {
++                sp[i]->open = false;
++                uv_close((uv_handle_t *) pipes[i], sync_pipe_close_cb);
++            }
++        }
++        uv_run(&loop, UV_RUN_DEFAULT);
++        result = JS_NewObject(ctx);
++        JS_DefinePropertyValueStr(ctx, result, "error", JS_NewString(ctx, uv_err_name(r)), JS_PROP_C_W_E);
++        JS_DefinePropertyValueStr(ctx, result, "message", JS_NewString(ctx, uv_strerror(r)), JS_PROP_C_W_E);
++        goto done;
++    }
++    s->proc_open = true;
++
++    if (s->in.open) {
++        s->in.pipe.data = &s->in;
++        s->in.write_req.data = &s->in;
++        if (s->has_input && s->input.len > 0) {
++            uv_write(&s->in.write_req, (uv_stream_t *) &s->in.pipe, &s->input, 1, sync_in_write_cb);
++        } else {
++            s->in.open = false;
++            uv_close((uv_handle_t *) &s->in.pipe, sync_pipe_close_cb);
++        }
++    }
++    for (int i = 1; i < 3; i++) {
++        if (sp[i]->open) {
++            uv_read_start((uv_stream_t *) pipes[i], sync_pipe_alloc_cb, sync_pipe_read_cb);
++        }
++    }
++    if (timeout > 0) {
++        uv_timer_init(&loop, &s->timer);
++        s->timer.data = s;
++        s->timer_open = true;
++        uv_timer_start(&s->timer, sync_timeout_cb, (uint64_t) timeout, 0);
++    }
++
++    uv_run(&loop, UV_RUN_DEFAULT);
++
++    result = JS_NewObject(ctx);
++    JS_DefinePropertyValueStr(ctx, result, "pid", JS_NewInt32(ctx, s->proc.pid), JS_PROP_C_W_E);
++    JS_DefinePropertyValueStr(ctx, result, "status", JS_NewInt64(ctx, s->status), JS_PROP_C_W_E);
++    JS_DefinePropertyValueStr(ctx, result, "signal", JS_NewInt32(ctx, s->term_signal), JS_PROP_C_W_E);
++    JS_DefinePropertyValueStr(ctx, result, "timedOut", JS_NewBool(ctx, s->timed_out), JS_PROP_C_W_E);
++    JS_DefinePropertyValueStr(ctx,
++                              result,
++                              "overflow",
++                              JS_NewBool(ctx, s->out.overflow || s->err.overflow),
++                              JS_PROP_C_W_E);
++    JS_DefinePropertyValueStr(ctx,
++                              result,
++                              "stdout",
++                              JS_NewUint8ArrayCopy(ctx, (const uint8_t *) s->out.buf, s->out.len),
++                              JS_PROP_C_W_E);
++    JS_DefinePropertyValueStr(ctx,
++                              result,
++                              "stderr",
++                              JS_NewUint8ArrayCopy(ctx, (const uint8_t *) s->err.buf, s->err.len),
++                              JS_PROP_C_W_E);
++
++done:
++    if (loop_ready) {
++        uv_run(&loop, UV_RUN_DEFAULT);
++        uv_loop_close(&loop);
++    }
++    if (s) {
++        free(s->out.buf);
++        free(s->err.buf);
++        free(s->input.base);
++        free(s);
++    }
++    sync_free_strv(args);
++    sync_free_strv(env);
++    free(cwd);
++    JS_FreeValue(ctx, opts);
++    return result;
++}
++
++static const JSCFunctionListEntry tjs_sync_funcs[] = {
++    TJS_CFUNC_DEF("open", 3, sync_open),
++    TJS_CFUNC_DEF("close", 1, sync_close),
++    TJS_CFUNC_MAGIC_DEF("read", 5, sync_rw, 0),
++    TJS_CFUNC_MAGIC_DEF("write", 5, sync_rw, 1),
++    TJS_CFUNC_MAGIC_DEF("stat", 1, sync_stat, 0),
++    TJS_CFUNC_MAGIC_DEF("lstat", 1, sync_stat, 1),
++    TJS_CFUNC_MAGIC_DEF("fstat", 1, sync_stat, 2),
++    TJS_CFUNC_DEF("readDir", 1, sync_readdir),
++    TJS_CFUNC_MAGIC_DEF("mkdir", 2, sync_path_op, 0),
++    TJS_CFUNC_MAGIC_DEF("rmdir", 1, sync_path_op, 1),
++    TJS_CFUNC_MAGIC_DEF("unlink", 1, sync_path_op, 2),
++    TJS_CFUNC_MAGIC_DEF("realPath", 1, sync_path_op, 3),
++    TJS_CFUNC_MAGIC_DEF("readLink", 1, sync_path_op, 4),
++    TJS_CFUNC_MAGIC_DEF("chmod", 2, sync_path_op, 5),
++    TJS_CFUNC_MAGIC_DEF("makeTempDir", 1, sync_path_op, 6),
++    TJS_CFUNC_MAGIC_DEF("rename", 2, sync_rename, 0),
++    TJS_CFUNC_MAGIC_DEF("symlink", 2, sync_rename, 1),
++    TJS_CFUNC_DEF("sleep", 1, sync_sleep),
++    TJS_CFUNC_DEF("isatty", 1, sync_isatty),
++    TJS_CFUNC_DEF("spawn", 2, sync_spawn),
++    TJS_CFUNC_DEF("uname", 0, sync_uname),
++    TJS_CFUNC_MAGIC_DEF("freeMemory", 0, sync_memory, 0),
++    TJS_CFUNC_MAGIC_DEF("totalMemory", 0, sync_memory, 1),
++    JS_PROP_STRING_DEF("platform", TJS__PLATFORM, JS_PROP_ENUMERABLE),
++    TJS_CONST2("O_RDONLY", UV_FS_O_RDONLY),
++    TJS_CONST2("O_WRONLY", UV_FS_O_WRONLY),
++    TJS_CONST2("O_RDWR", UV_FS_O_RDWR),
++    TJS_CONST2("O_CREAT", UV_FS_O_CREAT),
++    TJS_CONST2("O_EXCL", UV_FS_O_EXCL),
++    TJS_CONST2("O_TRUNC", UV_FS_O_TRUNC),
++    TJS_CONST2("O_APPEND", UV_FS_O_APPEND),
++};
++
++void tjs__mod_sync_init(JSContext *ctx, JSValue global) {
++    JSValue sync = JS_NewObject(ctx);
++    JS_SetPropertyFunctionList(ctx, sync, tjs_sync_funcs, countof(tjs_sync_funcs));
++    JS_DefinePropertyValueStr(ctx, global, "tjsSync", sync, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
++}
+diff --git a/src/private.h b/src/private.h
+index 2a9fd4b..7ee0240 100644
+--- a/src/private.h
++++ b/src/private.h
+@@ -271,6 +271,7 @@ void tjs__mod_process_init(JSContext *ctx, JSValue ns);
+ void tjs__mod_signals_init(JSContext *ctx, JSValue ns);
+ #ifdef TJS_HAVE_SQLITE
+ void tjs__mod_sqlite3_init(JSContext *ctx, JSValue ns);
++void tjs__mod_sync_init(JSContext *ctx, JSValue global);
+ #endif
+ void tjs__mod_streams_init(JSContext *ctx, JSValue ns);
+ void tjs__mod_tls_init(JSContext *ctx, JSValue ns);
+diff --git a/src/vm.c b/src/vm.c
+index e917391..a9ce15a 100644
+--- a/src/vm.c
++++ b/src/vm.c
+@@ -595,6 +595,8 @@ TJSRuntime *TJS_NewRuntimeInternal(bool is_worker, TJSRunOptions *options) {
+     qrt->builtins.error_event_ctor = JS_GetPropertyStr(qrt->ctx, global_obj, "ErrorEvent");
+     CHECK_EQ(JS_IsUndefined(qrt->builtins.error_event_ctor), 0);
+ 
++    tjs__mod_sync_init(ctx, global_obj);
++
+     /* end bootstrap */
+     JS_FreeValue(ctx, global_obj);
+ 
