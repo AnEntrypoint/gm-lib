@@ -155,3 +155,7 @@ Windows rules for tests and the Node adapter: `os.homedir()` reads `USERPROFILE`
 
 - No comments in code; explanations go here.
 - Commits are authored by lanmower; `.git/hooks/post-commit` pushes `HEAD:main`.
+
+## Consumers reference gm-lib
+
+Shared code flows gm-lib to consumers and never back; gm-lib has no dependency on Freddie, thebird, web-xfce or Birdman. Freddie's `agent-gm` and `@freddie/freddie-llm-gm`, thebird and web-xfce's gm-events manifest pin one gm-lib commit and move together; thebird and Freddie tests use `gm-lib/testing` instead of their own fake provider. Freddie keeps its own file-edit guards, session log, permissions, subagents and compaction (different contracts); the reasoning is in Freddie's Agent Note `2026-12-14-gm-lib-owns-the-turn-and-the-wire.md`.
