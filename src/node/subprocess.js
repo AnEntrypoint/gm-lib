@@ -197,6 +197,7 @@ export const spawnSubprocess = (spec, internals = {}) => {
     env,
     stdio: [stdinMode === 'ignore' ? 'ignore' : 'pipe', outMode === 'inherit' ? 'inherit' : 'pipe', errMode === 'inherit' ? 'inherit' : 'pipe'],
     detached: true,
+    windowsHide: true,
   });
 
   const makeCollector = (mode, label) => new OutputCollector(mode.maxBytes, mode.spill?.maxBytes, label, spillDir, mode.headBytes ?? 0);

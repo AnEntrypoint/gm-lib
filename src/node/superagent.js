@@ -68,7 +68,7 @@ export const createSuperagent = ({ root, home, env = process.env, projectsRoot =
     if (!first) resume(name);
     const sessionArgs = first ? ['--session', peer.session] : ['-r', peer.session];
     return new Promise((done) => {
-      const child = spawn(process.execPath, [BIN, '--cwd', peer.dir, '--scope', 'full', ...sessionArgs, '-p', prompt], { cwd: peer.dir, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = spawn(process.execPath, [BIN, '--cwd', peer.dir, '--scope', 'full', ...sessionArgs, '-p', prompt], { cwd: peer.dir, env, detached: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       writeJson(lockOf(name), { pid: child.pid, startedAt: new Date().toISOString() });
       let text = '';
       let errors = '';

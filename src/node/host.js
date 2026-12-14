@@ -28,7 +28,7 @@ const which = (name, env = process.env) => {
 };
 
 const gitWorktree = (root) => {
-  const result = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8' });
+  const result = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8', windowsHide: true });
   return result.status === 0 ? result.stdout.trim() : 'unavailable';
 };
 

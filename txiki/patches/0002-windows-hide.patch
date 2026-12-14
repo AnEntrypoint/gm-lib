@@ -1,0 +1,25 @@
+diff --git a/src/mod_process.c b/src/mod_process.c
+index 80c9303..60537bf 100644
+--- a/src/mod_process.c
++++ b/src/mod_process.c
+@@ -168,7 +168,7 @@ static JSValue tjs_spawn(JSContext *ctx, JSValue this_val, int argc, JSValue *ar
+     uv_process_options_t options;
+     memset(&options, 0, sizeof(uv_process_options_t));
+ 
+-    options.flags = UV_PROCESS_WINDOWS_FILE_PATH_EXACT_NAME;
++    options.flags = UV_PROCESS_WINDOWS_FILE_PATH_EXACT_NAME | UV_PROCESS_WINDOWS_HIDE;
+ 
+     uv_stdio_container_t stdio[3];
+     stdio[0].flags = UV_INHERIT_FD;
+diff --git a/src/mod_sync.c b/src/mod_sync.c
+index 3f1f30d..67a4ccd 100644
+--- a/src/mod_sync.c
++++ b/src/mod_sync.c
+@@ -544,6 +544,7 @@ static JSValue sync_spawn(JSContext *ctx, JSValue this_val, int argc, JSValue *a
+     options.env = env;
+     options.cwd = cwd;
+     options.exit_cb = sync_exit_cb;
++    options.flags |= UV_PROCESS_WINDOWS_HIDE;
+     if (detached) {
+         options.flags |= UV_PROCESS_DETACHED;
+     }
