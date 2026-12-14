@@ -2,6 +2,10 @@
 
 The gm agent extracted from thebird-almostnode (`web/gm-*.js`) so it runs on a Node terminal and stays the library thebird consumes.
 
+## Design constraint
+
+Buildless to iterate, built to distribute: source runs as written under plain `node` or the browser (no transpile, bundle or generate step between an edit and a run), while every distributed artifact (Pages site, package, binary) is produced by a separate CI build that bundles, tree-shakes, minifies and precompresses it, and no checkout ever needs that build to run.
+
 ## Layout
 
 - `src/core/`: provider, engine (tool loop), agent session, session store, permissions, undo, instructions, file, shell, `run_code` and subagent tools, prompts. Portable: imports only relative modules.
