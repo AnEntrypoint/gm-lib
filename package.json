@@ -14,6 +14,7 @@
     "./node/subprocess": "./src/node/subprocess.js",
     "./testing": "./src/testing/fake-provider.js",
     "./schema": "./src/core/schema-entry.js",
+    "./env": "./src/core/env.js",
     "./package.json": "./package.json"
   },
   "files": [

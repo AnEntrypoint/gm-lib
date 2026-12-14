@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { setTimeout as sleepMs } from 'node:timers/promises';
 import { createProcessInspector, linuxProcessGroupHasLiveMembers } from './process-inspector.js';
 import { killTree } from './process-tree.js';
+import { childEnv, scrubbedParentEnv } from '../core/env.js';
 
 export { createProcessInspector, linuxProcessGroupHasLiveMembers };
 
@@ -13,19 +14,6 @@ export const MAX_TIMER_DELAY_MS = 2147483647;
 
 const SPAWN_FAILED_PID = -1;
 const POLL_MS = 15;
-const SENSITIVE_ENV_PATTERN = /KEY|PASSWORD|SECRET|TOKEN/i;
-
-export const scrubbedParentEnv = (parent = process.env, { dropPrefixes = [] } = {}) => {
-  const prefixes = dropPrefixes.map((prefix) => prefix.toUpperCase());
-  const env = {};
-  for (const [key, value] of Object.entries(parent)) {
-    if (value !== undefined && !SENSITIVE_ENV_PATTERN.test(key) && !prefixes.some((prefix) => key.toUpperCase().startsWith(prefix))) env[key] = value;
-  }
-  return env;
-};
-
-export const childEnv = (extra, { parentEnv = process.env, scrub = true, dropPrefixes = [] } = {}) => ({ ...(scrub ? scrubbedParentEnv(parentEnv, { dropPrefixes }) : parentEnv), ...extra });
-
 let spillCounter = 0;
 let defaultSpillDir;
 
@@ -337,3 +325,5 @@ export const spawnSubprocess = (spec, internals = {}) => {
     waitForExit,
   };
 };
+
+export { childEnv, scrubbedParentEnv };
