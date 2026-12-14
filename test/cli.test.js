@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { parseArgs } from '../src/node/cli.js';
@@ -16,7 +16,7 @@ const BIN = fileURLToPath(new URL('../bin/gm.js', import.meta.url));
 
 test('gm -p runs one turn against the provider and exits', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gm-lib-cli-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   writeFileSync(join(dir, 'in.txt'), 'cli input\n');
   writeFileSync(join(dir, 'keys.env'), 'OPENROUTER_API_KEY="cli-secret"\n');
   const server = await startProviderServer([
@@ -36,7 +36,7 @@ test('gm -p runs one turn against the provider and exits', async (t) => {
 
 test('gm -p under the default surface runs its turn through run_code alone', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gm-lib-cli-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   writeFileSync(join(dir, 'in.txt'), 'cli input\n');
   writeFileSync(join(dir, 'keys.env'), 'OPENROUTER_API_KEY="cli-secret"\n');
   const server = await startProviderServer([
@@ -53,7 +53,7 @@ test('gm -p under the default surface runs its turn through run_code alone', asy
 
 test('gm check runs from a directory with no git repository', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gm-lib-nogit-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   writeFileSync(join(dir, 'keys.env'), 'OPENROUTER_API_KEY="check-secret"\n');
   const { stdout } = await run(process.execPath, [BIN, '--env-file', join(dir, 'keys.env'), 'check'], { cwd: dir, env: { PATH: process.env.PATH, HOME: dir, USERPROFILE: dir } });
   assert.match(stdout, /^gm ready: .*key set; workspace .*; tools list_projects, start, cycle, stop, status, instruct, journal/);
@@ -77,6 +77,6 @@ test('arguments and .env files parse', () => {
 
 test('superagent peers inherit the root run\'s env file, model and base url', () => {
   const env = peerEnvironment({ PATH: '/bin' }, { envFile: 'keys.env', model: 'm/x', baseUrl: 'http://h/v1' }, '/work');
-  assert.deepEqual(env, { PATH: '/bin', GM_ENV_FILE: '/work/keys.env', GM_MODEL: 'm/x', GM_BASE_URL: 'http://h/v1' });
+  assert.deepEqual(env, { PATH: '/bin', GM_ENV_FILE: resolve('/work', 'keys.env'), GM_MODEL: 'm/x', GM_BASE_URL: 'http://h/v1' });
   assert.deepEqual(peerEnvironment({ PATH: '/bin' }, {}), { PATH: '/bin' });
 });

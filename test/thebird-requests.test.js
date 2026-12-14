@@ -14,7 +14,7 @@ test('verbScope is exported from the package index for hosts that bind verbs the
 
 test('a refused finish does not count as a turn: rewind(1) removes the whole turn, refusal included', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gm-lib-refusal-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   mkdirSync(join(dir, 'h'));
   mkdirSync(join(dir, 'w'));
   const provider = scriptedProvider([

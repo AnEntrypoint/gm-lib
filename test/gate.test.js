@@ -12,7 +12,7 @@ const BIN = fileURLToPath(new URL('../bin/gm.js', import.meta.url));
 
 const setup = (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gm-lib-gate-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const root = join(dir, 'proj');
   mkdirSync(root);
   return { root, env: { PATH: process.env.PATH, HOME: join(dir, 'home'), USERPROFILE: join(dir, 'home'), GM_GATE_SLOTS: '1' } };

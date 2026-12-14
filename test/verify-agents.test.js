@@ -21,7 +21,7 @@ const decide = (refuters) => (body) => {
 
 const verifyWith = async (t, refuters) => {
   const dir = mkdtempSync(join(tmpdir(), 'gm-lib-verify-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   mkdirSync(join(dir, 'home'));
   mkdirSync(join(dir, 'ws'));
   const provider = scriptedProvider(Array(12).fill(decide(refuters)));

@@ -43,7 +43,7 @@ before(() => {
 });
 
 after(() => {
-  if (work) rmSync(work, { recursive: true, force: true });
+  if (work) rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 test('the compiled binary prints its version and usage', options, async () => {

@@ -15,7 +15,7 @@ const BIN = fileURLToPath(new URL('../bin/gm.js', import.meta.url));
 
 const sandbox = (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gm-lib-agent-events-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   mkdirSync(join(dir, 'home'));
   mkdirSync(join(dir, 'ws'));
   return { root: join(dir, 'ws'), home: join(dir, 'home') };
@@ -81,7 +81,7 @@ test('a host registers its own source, and the instructions list it with its fie
 
 test('a Node CLI run schedules a follow-up with events_on and the follow-up reaches the model in the same turn', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gm-lib-cli-events-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   mkdirSync(join(dir, 'home'));
   writeFileSync(join(dir, 'keys.env'), 'OPENROUTER_API_KEY="cli-secret"\n');
   const server = await startProviderServer([

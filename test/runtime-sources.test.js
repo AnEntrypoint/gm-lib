@@ -9,7 +9,7 @@ import { fakeSettings, scriptedProvider, toolMessages } from '../src/testing/fak
 
 test('a source registered after the session starts reaches the next turn, the events verbs, and fires', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gm-lib-runtime-sources-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   mkdirSync(join(dir, 'h'));
   mkdirSync(join(dir, 'w'));
   const provider = scriptedProvider([

@@ -29,7 +29,7 @@ test('a call that breaks its tool schema is refused before the tool runs, and na
 
 test('an invalid argument is quarantined by field name in the run log, and a valid call still runs', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gm-lib-schema-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   mkdirSync(join(dir, 'home'));
   mkdirSync(join(dir, 'ws'));
   const ran = { count: 0 };
@@ -49,7 +49,7 @@ test('streamed tool arguments show as activity while they arrive', async (t) => 
   const provider = scriptedProvider([{ tools: [{ name: 'echo', args: { word: 'hi' } }] }, { text: 'done' }]);
   const echo = defineTool('echo', 'echo', { word: { type: 'string' } }, ['word'], async ({ word }) => word, { idempotent: true });
   const dir = mkdtempSync(join(tmpdir(), 'gm-lib-activity-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   mkdirSync(join(dir, 'home'));
   mkdirSync(join(dir, 'ws'));
   const seen = [];
@@ -65,7 +65,7 @@ test('streamed tool arguments show as activity while they arrive', async (t) => 
 test('edit_file takes the gm names old, new and replaceAll as aliases', async (t) => {
   const { createFileTools } = await import('../src/index.js');
   const dir = mkdtempSync(join(tmpdir(), 'gm-lib-alias-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const { createNodeHost } = await import('../src/node/index.js');
   const host = createNodeHost({ root: dir, home: dir });
   const edit = createFileTools(host).find((tool) => tool.name === 'edit_file');
@@ -78,7 +78,7 @@ test('edit_file takes the gm names old, new and replaceAll as aliases', async (t
 test('the unchanged-read note is kept per conversation, so a subagent reading what its parent read gets the content', async (t) => {
   const { createFileTools } = await import('../src/index.js');
   const dir = mkdtempSync(join(tmpdir(), 'gm-lib-read-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const { createNodeHost } = await import('../src/node/index.js');
   const read = createFileTools(createNodeHost({ root: dir, home: dir })).find((tool) => tool.name === 'read_file');
   writeFileSync(join(dir, 'note.txt'), 'alpha');
