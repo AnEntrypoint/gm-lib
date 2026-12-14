@@ -1,29 +1,15 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { killTree } from './process-tree.js';
+import { alive, readJson, sleep, withLock, writeJsonAtomic as writeJson } from './state.js';
 
 const LABEL = /^[a-z0-9][a-z0-9-]*$/;
 const FINAL = ['passed', 'failed', 'cancelled'];
 const BIN = fileURLToPath(new URL('../../bin/gm.js', import.meta.url));
 
-const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-const alive = (pid) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error.code === 'EPERM';
-  }
-};
-const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
-const writeJson = (path, value) => {
-  const temp = `${path}.${process.pid}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`);
-  renameSync(temp, path);
-};
 const partOf = (label) => label.replace(/-/g, '_').toUpperCase();
 const projectOf = (root) => basename(resolve(root)).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'root';
 
@@ -42,7 +28,7 @@ export const createGate = ({ root, home, env = process.env, out = (text) => proc
   const ticketPath = (id) => join(dir, 'tickets', `${id}.json`);
   const readTicket = (id) => readJson(ticketPath(id));
   const writeTicket = (ticket) => writeJson(ticketPath(ticket.id), ticket);
-  const passedTable = () => (existsSync(passedPath) ? readJson(passedPath) : {});
+  const passedTable = () => readJson(passedPath, {});
   const slotCount = () => Math.max(1, Number.parseInt(env.GM_GATE_SLOTS ?? '1', 10) || 1);
 
   const checkLabel = (label) => {
@@ -94,7 +80,7 @@ export const createGate = ({ root, home, env = process.env, out = (text) => proc
     const finished = { ...running, status, exitCode: code, endedAt: new Date().toISOString(), childPid: undefined };
     writeTicket(finished);
     appendFileSync(historyPath, `${JSON.stringify(finished)}\n`);
-    if (status === 'passed') writeJson(passedPath, { ...passedTable(), [`${ticket.label}@${ticket.tree}`]: true });
+    if (status === 'passed') await withLock(passedPath, () => writeJson(passedPath, { ...passedTable(), [`${ticket.label}@${ticket.tree}`]: true }));
     rmSync(slot, { force: true });
     sink(`${partOf(ticket.label)}_DONE ${code}\n`);
     return finished;

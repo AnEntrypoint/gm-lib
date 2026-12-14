@@ -1,33 +1,20 @@
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { cpus, freemem, loadavg, totalmem } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { killTree } from './process-tree.js';
 import { defineTool } from '../core/common.js';
 import { validateSessionId } from '../core/session.js';
 import { createGate } from './gate.js';
 import { nodeSessionDir } from './host.js';
+import { alive, readJson, sleep, writeJsonAtomic as writeJson } from './state.js';
 
 const BIN = fileURLToPath(new URL('../../bin/gm.js', import.meta.url));
 const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-const alive = (pid) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error.code === 'EPERM';
-  }
-};
-const readJson = (path, fallback) => (existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : fallback);
-const writeJson = (path, value) => {
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
-};
 const linesOf = (path) => (existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []);
 const namesIn = (path, keep) => (existsSync(path) ? readdirSync(path).filter(keep) : []);
 const failure = (message, code, exit) => Object.assign(new Error(message), { code, exit });
@@ -181,9 +168,11 @@ export const createSuperagent = ({ root, home, env = process.env, projectsRoot =
         const lock = readJson(join(dir, 'busy', file), null);
         if (lock !== null && !alive(lock.pid)) drop(join(dir, 'busy', file), `stale busy lock ${file}`);
       }
-      const results = join(home, '.gm', 'gate', 'results');
-      for (const file of namesIn(results, () => true)) {
-        if (Date.now() - statSync(join(results, file)).mtimeMs > DAY_MS) drop(join(results, file), `gate result ${file}`);
+      for (const sub of ['results', 'tickets']) {
+        const folder = join(home, '.gm', 'gate', sub);
+        for (const file of namesIn(folder, () => true)) {
+          if (Date.now() - statSync(join(folder, file)).mtimeMs > DAY_MS) drop(join(folder, file), `gate ${sub === 'results' ? 'result' : 'ticket'} ${file}`);
+        }
       }
       return { dryRun, removed };
     },
