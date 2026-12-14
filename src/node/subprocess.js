@@ -221,7 +221,7 @@ export const spawnSubprocess = (spec, internals = {}) => {
     if (treeExitObserved) return false;
     if (pid <= 0) return false;
     try {
-      process.kill(-pid, 0);
+      process.kill(process.platform === 'win32' ? pid : -pid, 0);
       if (settled && platform === 'linux' && linuxGroupHasLiveMembers(pid) === false) return false;
       return true;
     } catch (error) {
