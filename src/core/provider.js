@@ -178,7 +178,7 @@ async function* sseEvents(body, signal) {
 
 const FINISH = { stop: 'end_turn', tool_calls: 'end_turn', function_call: 'end_turn', length: 'max_output_tokens', content_filter: 'refused', end_turn: 'end_turn', tool_use: 'end_turn', max_tokens: 'max_output_tokens', refusal: 'refused', stop_sequence: 'end_turn' };
 
-const usageOf = (raw) => {
+export const usageOf = (raw) => {
   if (!raw) return {};
   const openai = raw.prompt_tokens !== undefined;
   const cacheReadTokens = raw.prompt_tokens_details?.cached_tokens ?? raw.cache_read_input_tokens;
