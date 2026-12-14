@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { createGmSession } from '../src/index.js';
 import { createNodeHost } from '../src/node/index.js';
 import { createSuperagent, createSuperagentTools } from '../src/node/superagent.js';
-import { fakeSettings, scriptedProvider, toolMessages } from './support/fake-provider.js';
+import { fakeSettings, scriptedProvider, toolMessages } from '../src/testing/fake-provider.js';
 
 const NAMED_VERBS = ['schedule_add', 'schedule_list', 'schedule_remove', 'row_add', 'row_done', 'tdd_begin', 'tdd_add', 'tdd_run', 'tdd_clean', 'quarantine', 'verify_claim', 'Bash', 'read_file'];
 

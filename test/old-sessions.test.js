@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createGmSession, createSessionStore } from '../src/index.js';
 import { createNodeHost } from '../src/node/index.js';
-import { fakeSettings, scriptedProvider } from './support/fake-provider.js';
+import { fakeSettings, scriptedProvider } from '../src/testing/fake-provider.js';
 
 const FIXTURE = fileURLToPath(new URL('./fixtures/old-thebird-session.json', import.meta.url));
 

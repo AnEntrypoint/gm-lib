@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createGmSession, verbScope } from '../src/index.js';
 import { createNodeHost } from '../src/node/index.js';
-import { fakeSettings, scriptedProvider } from './support/fake-provider.js';
+import { fakeSettings, scriptedProvider } from '../src/testing/fake-provider.js';
 
 test('verbScope is exported from the package index for hosts that bind verbs themselves', () => {
   const scope = verbScope(['read_file', 'console', 'my-tool'], async () => 'ok');

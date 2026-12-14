@@ -149,6 +149,8 @@ hub.addSource(sources.define('tabs', row));                                // a 
 
 `gm mcp` serves two tools over stdio as a standard MCP server: `run_code` (a JavaScript body with the verbs in scope) and `finish` (ends the run with a witness; refused while a row is open or a changed file is unverified, and the refusal names each one). Add it to a client as a stdio server whose command is `gm` with the argument `mcp`, run from the project directory.
 
+`mcpServer({ info, tools, protocolVersion })` (from `gm-lib` and `gm-lib/browser-core`; one portable file, `src/core/mcp-server.js`) is the JSON-RPC core behind `gm mcp`, for any host that owns its own transport. `tools` maps a name to `{ description, input, run(args) }`; a string result is the tool's text and anything else is sent as JSON, and a throw becomes an `isError` result `{ error, ...error.detail }`. It returns `{ list, summary, dispatch, handle }`: `dispatch(message)` answers `initialize`, `ping`, `tools/list` and `tools/call` (`null` for a `notifications/*` message), and `handle(body)` also takes a JSON-RPC batch.
+
 ## Updating and uninstalling
 
 ```sh
@@ -165,6 +167,10 @@ rm -rf ~/.gm                                # also remove saved sessions, runs, 
 - `answered HTTP 429`: the provider is rate limiting. gm waits and retries the same model a bounded number of times.
 - `saved session <id> not found; refusing a fresh start`: the session file was removed. Start a new session with `--session <id>` or continue another with `-r`.
 - `gm gate: label must start with <folder>-`: rename the label to start with the project folder's name.
+
+## Testing with a scripted provider
+
+`gm-lib/testing` (Node only, `src/testing/fake-provider.js`) is the scripted OpenAI-compatible SSE provider the tests use. `scriptedProvider(steps)` returns `{ fetch, requests }`, a `fetch` to give a host; `startProviderServer(steps)` serves the same script over local HTTP (CORS open) and returns `{ url, requests, close }`. `steps` is an array with one step per request, or a function `(body, index) => step` that answers every request. A step is `{ text, tools: [{ name, args, id }], usage }` (`usage` defaults to a count that grows with the request), `{ status, error }` for a failure, or a function of the request body. A request with no step gets `out of script`. Each recorded request is `{ url, body, headers }`; `requestView(request)` reduces a server request to `{ authorization, model, tools, messages: [{ role, text, toolCalls }] }`. `fakeSettings(overrides)` is a matching settings object and `toolMessages(body)` lists a body's tool messages.
 
 ## Development
 

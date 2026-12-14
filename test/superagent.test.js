@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 import { createGmSession } from '../src/index.js';
 import { createNodeHost, nodeSessionDir } from '../src/node/index.js';
 import { createSuperagent, createSuperagentTools } from '../src/node/superagent.js';
-import { fakeSettings, scriptedProvider, startProviderServer } from './support/fake-provider.js';
+import { fakeSettings, scriptedProvider, startProviderServer } from '../src/testing/fake-provider.js';
 
 const run = promisify(execFile);
 const BIN = fileURLToPath(new URL('../bin/gm.js', import.meta.url));

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createGmSession } from '../src/index.js';
 import { createNodeHost } from '../src/node/index.js';
-import { fakeSettings, scriptedProvider, toolMessages } from './support/fake-provider.js';
+import { fakeSettings, scriptedProvider, toolMessages } from '../src/testing/fake-provider.js';
 
 const claim = 'the gate is green';
 

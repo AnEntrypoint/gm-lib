@@ -29,3 +29,4 @@ export { runGmHeadless } from './core/headless.js';
 export { createGm } from './core/sdk.js';
 export { posix } from './core/posix.js';
 export { verifyClaim, VERDICTS } from './core/verify.js';
+export { mcpServer } from './core/mcp-server.js';

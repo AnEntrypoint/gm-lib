@@ -7,7 +7,7 @@ import { createGmSession, createRun, systemPromptFor } from '../src/index.js';
 import { createNodeHost } from '../src/node/index.js';
 import { createNodeRunCode } from '../src/node/run-code.js';
 import { pageHostDefaults } from '../src/browser/core.js';
-import { fakeSettings, scriptedProvider } from './support/fake-provider.js';
+import { fakeSettings, scriptedProvider } from '../src/testing/fake-provider.js';
 
 const sandbox = (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gm-lib-decision-'));
