@@ -244,7 +244,7 @@ const readTool = (host, op, tracker) => ({
     const hash = hashText(file.text);
     const step = context?.step ?? 0;
     if (!view.force && snapshotFull) {
-      const previous = tracker.get(absolute);
+      const previous = tracker.get(`${context?.sessionId}|${absolute}`);
       if (previous && previous.mtimeMs === file.mtimeMs && previous.size === file.size && previous.hash === hash && previous.served === rangeKey(view)) {
         return `<path>${rel}</path>\n<content>unchanged since your last read at step ${previous.step} (now step ${step}); pass \`force: true\` to read again</content>`;
       }
@@ -273,7 +273,7 @@ const readTool = (host, op, tracker) => ({
       out += sentinel({ shown: scan.records.length, total: scan.total, last: scan.records.length > 0 ? scan.records[scan.records.length - 1].number : null, startLine: selected.startLine, linesCut: scan.linesCut, snapshotFull });
     }
     out = `${out}</content>`;
-    tracker.set(absolute, { mtimeMs: file.mtimeMs, size: file.size, hash, served: byteLength(out) <= LARGE_RESULT_BYTES ? rangeKey(view) : null, step });
+    tracker.set(`${context?.sessionId}|${absolute}`, { mtimeMs: file.mtimeMs, size: file.size, hash, served: byteLength(out) <= LARGE_RESULT_BYTES ? rangeKey(view) : null, step });
     return out;
   },
 });
