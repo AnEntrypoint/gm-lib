@@ -1,13 +1,16 @@
 import * as nodeFs from 'node:fs';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { availableParallelism, homedir, platform, release, tmpdir } from 'node:os';
 import * as nodePath from 'node:path';
 import { delimiter, join, resolve } from 'node:path';
 import { createFsOps } from '../core/fs-ops.js';
 import { createNodeRunCode } from './run-code.js';
-import { killTree as killProcessTree } from './process-tree.js';
+import { boundedText, spawnSubprocess } from './subprocess.js';
 
 const EXIT_GRACE_MS = 200;
+const KILL_GRACE_MS = 3000;
+const MAX_OUTPUT_BYTES = 1024 * 1024;
+const MAX_SPILL_BYTES = 64 * 1024 * 1024;
 
 export const projectSlug = (path) => resolve(path).replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'root';
 
@@ -48,64 +51,44 @@ export const nodeEnvironmentPrompt = (root) => [
   '- run_code bodies run in this Node process: require resolves packages from the workspace, and format esm allows import statements.',
 ].join('\n');
 
-const killTree = (child, signal = 'SIGTERM') => {
-  try {
-    killProcessTree(child.pid, signal);
-  } catch {
-    child.kill(signal);
-  }
-};
-
-export const createNodeBash = ({ root, shell = 'bash', env = process.env }) => {
+export const createNodeBash = ({ root, shell = 'bash', env = process.env, scrubEnv = true, maxOutputBytes = MAX_OUTPUT_BYTES, maxSpillBytes = MAX_SPILL_BYTES }) => {
   const spawned = new Map();
   const running = new Set();
-  const bash = (command) => new Promise((done) => {
-    const child = spawn(shell, ['-c', command], { cwd: root, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
-    running.add(child);
-    spawned.set(child.pid, Date.now());
-    let output = '';
-    let settled = false;
-    let exitCode = null;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      running.delete(child);
-      child.stdout.destroy();
-      child.stderr.destroy();
-      done({ output, exitCode: exitCode ?? 130 });
-    };
-    child.stdout.on('data', (chunk) => { output += chunk; });
-    child.stderr.on('data', (chunk) => { output += chunk; });
-    child.on('error', (error) => {
-      output += String(error?.message ?? error);
-      exitCode = 127;
-      finish();
-    });
-    child.on('exit', (code, signal) => {
-      exitCode = code ?? (signal ? 128 + (signal === 'SIGKILL' ? 9 : 15) : null);
-      setTimeout(finish, EXIT_GRACE_MS).unref?.();
-    });
-    child.on('close', finish);
-  });
-  const cancelBash = () => {
-    for (const child of running) killTree(child);
-  };
-  const groupAlive = (pid) => {
+  const bash = async (command) => {
+    let handle;
     try {
-      process.kill(-pid, 0);
-      return true;
-    } catch {
-      return false;
+      handle = spawnSubprocess({
+        argv: [shell, '-c', command],
+        cwd: root,
+        parentEnv: env,
+        scrubEnv,
+        graceMs: KILL_GRACE_MS,
+        drainMs: EXIT_GRACE_MS,
+        stdio: { stdin: 'ignore', stdout: { maxBytes: maxOutputBytes, headBytes: Math.floor(maxOutputBytes / 2), spill: { maxBytes: maxSpillBytes } }, stderr: 'merge' },
+      });
+    } catch (error) {
+      return { output: String(error?.message ?? error), exitCode: 127 };
     }
+    running.add(handle);
+    spawned.set(handle.pid, { startedAt: Date.now(), handle });
+    try {
+      const { exitCode, signal } = await handle.done;
+      return { output: boundedText(handle.collected.stdout.finalize()), exitCode: exitCode ?? (signal ? 128 + (signal === 'SIGKILL' ? 9 : 15) : 130) };
+    } catch (error) {
+      return { output: boundedText(handle.collected.stdout.finalize()) + String(error?.message ?? error), exitCode: 127 };
+    } finally {
+      running.delete(handle);
+    }
+  };
+  const cancelBash = () => {
+    for (const handle of running) handle.terminate();
   };
   const stopOrphans = (since) => {
     const stopped = [];
-    for (const [pid, startedAt] of spawned) {
+    for (const [pid, { startedAt, handle }] of spawned) {
       if (startedAt < since) continue;
-      if (groupAlive(pid)) {
-        try {
-          process.kill(-pid, 'SIGTERM');
-        } catch {}
+      if (handle.alive()) {
+        handle.terminate();
         stopped.push(pid);
       }
       spawned.delete(pid);
@@ -115,9 +98,9 @@ export const createNodeBash = ({ root, shell = 'bash', env = process.env }) => {
   return { bash, cancelBash, stopOrphans };
 };
 
-export const createNodeHost = ({ root = process.cwd(), home = homedir(), shell = 'bash', ask, sessionDir, env = process.env, version = 'gm (gm-lib, node)', environmentPrompt, fetch, ...overrides } = {}) => {
+export const createNodeHost = ({ root = process.cwd(), home = homedir(), shell = 'bash', ask, sessionDir, env = process.env, scrubEnv = true, version = 'gm (gm-lib, node)', environmentPrompt, fetch, ...overrides } = {}) => {
   const workspace = resolve(root);
-  const { bash, cancelBash, stopOrphans } = createNodeBash({ root: workspace, shell, env });
+  const { bash, cancelBash, stopOrphans } = createNodeBash({ root: workspace, shell, env, scrubEnv });
   const runtime = nodeRuntime(workspace, shell);
   return {
     workspace,
