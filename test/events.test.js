@@ -238,7 +238,7 @@ test('a one-shot timer whose action throws stays armed and fires on a later tick
   assert.deepEqual(await bus.list(), []);
 });
 
-test('reload replaces the in-memory subscriptions with what is saved, so a bus that waited behind another picks up its changes', async (t) => {
+test('a bus that waited behind another lists what is saved, and reload replaces its memory with it', async (t) => {
   const { root, home } = sandbox(t);
   const host = createNodeHost({ root, home });
   const clock = { now: 1000000 };
@@ -246,7 +246,7 @@ test('reload replaces the in-memory subscriptions with what is saved, so a bus t
   assert.deepEqual(await standby.list(), []);
   const active = busAt(host, clock, recorder().actions);
   await active.on({ id: 'added', source: 'timer', every: '1m', action: { type: 'notify', message: 'tick' } });
-  assert.deepEqual(await standby.list(), []);
+  assert.deepEqual((await standby.list()).map((sub) => sub.id), ['added']);
   await standby.reload();
   assert.deepEqual((await standby.list()).map((sub) => sub.id), ['added']);
 });

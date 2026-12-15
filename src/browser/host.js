@@ -14,6 +14,11 @@ export const pageHostDefaults = () => ({
   version: 'gm (in-page engine)',
 });
 
+export const pageLock = (key, work) => {
+  const locks = globalThis.navigator?.locks;
+  return locks ? locks.request(`gm-store:${key}`, work) : work();
+};
+
 export const createBrowserHost = ({ client, ask, localState, ...overrides }) => {
   const dispatchers = new Map();
   let serial = 0;
@@ -23,6 +28,7 @@ export const createBrowserHost = ({ client, ask, localState, ...overrides }) => 
     bash: (command) => client.tool(command),
     cancelBash: () => client.cancelTool(),
     fsOp: (payload) => client.fsOp(payload),
+    withLock: pageLock,
     publish: (payload) => client.publish(payload),
     async runCode(payload, dispatch, signal) {
       const id = ++serial;

@@ -5,6 +5,7 @@ import * as nodePath from 'node:path';
 import { delimiter, join, resolve } from 'node:path';
 import { createFsOps } from '../core/fs-ops.js';
 import { createNodeRunCode } from './run-code.js';
+import { withLock } from './state.js';
 import { boundedText, spawnSubprocess } from './subprocess.js';
 
 const EXIT_GRACE_MS = 200;
@@ -110,6 +111,7 @@ export const createNodeHost = ({ root = process.cwd(), home = homedir(), shell =
     runtime,
     version,
     fsOp: createFsOps(nodeFs, { root: workspace, path: nodePath }),
+    withLock: (key, work) => withLock(key, work),
     bash,
     cancelBash,
     stopOrphans,

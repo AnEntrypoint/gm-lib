@@ -14,6 +14,7 @@ export const createEventHub = ({ host, settings, sessionOptions = {}, openSessio
   const chains = new Map();
   const inflight = new Set();
   let timer = null;
+  let waiting = false;
   let bus = null;
 
   const open = openSession ?? (async ({ sessionId }) => {
@@ -23,9 +24,10 @@ export const createEventHub = ({ host, settings, sessionOptions = {}, openSessio
 
   const fail = (error, request) => {
     const message = String(error?.message ?? error);
-    bus.note({ kind: 'wake-failed', sub: request.sub?.id ?? null, source: request.source, error: message }).catch(() => {});
+    const noted = bus.note({ kind: 'wake-failed', sub: request.sub?.id ?? null, source: request.source, error: message }).catch(() => {});
     if (typeof onError === 'function') onError(error, request);
     else host.notify?.(`event wake failed: ${message}`);
+    return noted;
   };
 
   const track = (promise, request) => {
@@ -115,6 +117,7 @@ export const createEventHub = ({ host, settings, sessionOptions = {}, openSessio
     async start() {
       if (timer === null) {
         await bus.reload();
+        waiting = false;
         timer = setInterval(() => {
           bus.tick().catch((error) => fail(error, { source: 'timer' }));
         }, intervalMs);
@@ -122,9 +125,14 @@ export const createEventHub = ({ host, settings, sessionOptions = {}, openSessio
       }
       return bus.tick();
     },
+    queued() {
+      if (timer === null) waiting = true;
+    },
+    ticker: () => (timer !== null ? 'this-window' : waiting ? 'another-window' : 'stopped'),
     stop() {
       if (timer !== null) clearInterval(timer);
       timer = null;
+      waiting = false;
     },
     async idle() {
       while (inflight.size > 0) await Promise.all([...inflight]);

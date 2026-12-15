@@ -108,7 +108,7 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
     if (event.type === 'transport.fallback') eventBus.emit('model-change', { from: event.from, to: event.to }).catch(() => {});
     onEvent(event);
   };
-  if (!tools && scope === 'full') hostTools.push(...scheduleTools(scheduler), ...eventTools(eventBus, eventRegistry, { owner: () => id }));
+  if (!tools && scope === 'full') hostTools.push(...scheduleTools(scheduler), ...eventTools(eventBus, eventRegistry, { owner: () => id, ticker: hub ? hub.ticker : null }));
   if (!tools && scope === 'full') hostTools.push(createAgentTool({ host, rootTools: () => hostTools, engineOptions: (model) => engineBase(model), deliver, profiles, systemPrompt, onDone: (name) => eventBus.emit('subagent-done', { agent: name }).catch(() => {}) }));
   const schedulerTimer = setInterval(() => {
     scheduler.tick().catch(() => {});

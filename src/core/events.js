@@ -6,7 +6,7 @@ const MIN_EVERY_MS = 1000;
 const WINDOW_MS = 60000;
 const ACTION_TYPES = ['prompt', 'run_code', 'notify'];
 const SOURCE_NAME = /^[a-z][a-z0-9-]{0,39}$/;
-const DEFAULT_LIMITS = Object.freeze({ perSubscription: 10, global: 60, dedupeMs: 1000, logBytes: 1000000 });
+const DEFAULT_LIMITS = Object.freeze({ perSubscription: 10, global: 60, dedupeMs: 1000, logBytes: 1000000, syncMs: 5000 });
 
 export const everyMs = (value) => {
   if (typeof value === 'number') {
@@ -30,15 +30,60 @@ const nextDaily = (hhmm, from) => {
 
 const DAILY = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
+const STORE_VERSION = 1;
+const MAX_REMOVED = 200;
+const READ_ATTEMPTS = 3;
+const READ_RETRY_MS = 25;
+
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const isNumber = (value) => typeof value === 'number';
+const latest = (a, b) => (isNumber(a) && isNumber(b) ? Math.max(a, b) : isNumber(a) ? a : isNumber(b) ? b : null);
+const oneShot = (sub) => sub.source === 'timer' && sub.every === null && sub.daily === null;
+
+const fromDisk = (sub) => (sub.source === 'idle' ? { ...sub, rev: sub.rev ?? 0 } : { ...sub, rev: sub.rev ?? 0, armed: sub.nextAt !== null });
+
+const parseStore = (text) => {
+  const data = JSON.parse(text);
+  if (data === null || typeof data !== 'object' || !Array.isArray(data.subscriptions ?? [])) throw new TypeError('the file has no subscriptions list');
+  const entries = new Map();
+  for (const sub of data.subscriptions ?? []) {
+    if (sub === null || typeof sub !== 'object' || typeof sub.id !== 'string' || typeof sub.action?.type !== 'string') throw new TypeError('the file holds a malformed subscription');
+    entries.set(sub.id, fromDisk(sub));
+  }
+  const removed = (data.removed ?? []).filter((entry) => entry && typeof entry.id === 'string');
+  return { entries, removed };
+};
+
+const mergeEntry = (local, disk) => {
+  const winner = (disk.rev ?? 0) > (local.rev ?? 0) ? disk : local;
+  const nextAt = winner.source === 'idle' ? null : latest(local.nextAt, disk.nextAt);
+  return {
+    ...winner,
+    rev: Math.max(local.rev ?? 0, disk.rev ?? 0),
+    updatedAt: latest(local.updatedAt, disk.updatedAt),
+    fired: Math.max(local.fired ?? 0, disk.fired ?? 0),
+    lastFiredAt: latest(local.lastFiredAt, disk.lastFiredAt),
+    nextAt,
+    armed: winner.source === 'idle' ? winner.armed : nextAt !== null,
+  };
+};
+
 export const createEventBus = ({ host, path, actions = {}, limits = {}, now = () => Date.now(), random = Math.random }) => {
   const config = { ...DEFAULT_LIMITS, ...limits };
   const subs = new Map();
+  const pending = new Set();
+  const removals = new Map();
+  let known = new Set();
   const globalFires = [];
   const subFires = new Map();
   const seen = new Map();
+  const status = { corruptCopy: null };
   let loaded = null;
+  let checkBackup = true;
+  let queue = Promise.resolve();
   let serial = 0;
   let ticking = false;
+  let lastSync = null;
   let lastActivity = now();
   const newId = () => {
     let id;
@@ -49,27 +94,188 @@ export const createEventBus = ({ host, path, actions = {}, limits = {}, now = ()
     return id;
   };
 
-  const save = () => host.fsOp({ op: 'write', path, content: `${JSON.stringify({ version: 1, subscriptions: [...subs.values()] }, null, 2)}\n` });
-  const log = async (entry) => {
+  const withStoreLock = (work) => (typeof host.withLock === 'function' ? host.withLock(path, work) : work());
+  const exclusive = (work) => {
+    const run = queue.then(() => withStoreLock(work));
+    queue = run.catch(() => {});
+    return run;
+  };
+
+  const logRaw = async (entry) => {
     const target = `${path}.log`;
-    const info = await host.fsOp({ op: 'stat', path: target });
+    const info = await host.fsOp({ op: 'stat', path: target, fresh: true });
     if (info.exists && info.size >= config.logBytes) {
       await host.fsOp({ op: 'remove', path: `${target}.1`, force: true });
       await host.fsOp({ op: 'rename', from: target, to: `${target}.1` });
     }
-    await host.fsOp({ op: 'write', path: target, append: true, content: `${JSON.stringify({ at: now(), ...entry })}\n` });
+    await host.fsOp({ op: 'write', path: target, append: true, fresh: true, content: `${JSON.stringify({ at: now(), ...entry })}\n` });
+  };
+  const log = (entry) => withStoreLock(() => logRaw(entry));
+
+  const textOf = async (file) => {
+    if (!(await host.fsOp({ op: 'exists', path: file, fresh: true })).exists) return null;
+    return (await host.fsOp({ op: 'read', path: file, fresh: true })).text;
   };
 
-  const load = () => {
-    if (loaded === null) {
-      loaded = (async () => {
-        if (!(await host.fsOp({ op: 'exists', path })).exists) return;
-        const { text } = await host.fsOp({ op: 'read', path });
-        for (const sub of JSON.parse(text).subscriptions ?? []) subs.set(sub.id, sub.source === 'idle' ? sub : { ...sub, armed: sub.nextAt !== null });
-      })();
+  const readStore = async () => {
+    let failure = null;
+    for (let attempt = 0; attempt < READ_ATTEMPTS; attempt++) {
+      if (attempt > 0) await wait(READ_RETRY_MS);
+      const text = await textOf(path);
+      if (text === null) return { text: null, entries: new Map(), removed: [] };
+      try {
+        return { text, ...parseStore(text) };
+      } catch (error) {
+        failure = { text, error };
+      }
     }
+    return { text: null, entries: new Map(), removed: [], corrupt: failure };
+  };
+
+  const readBackup = async () => {
+    const text = await textOf(`${path}.bak`);
+    if (text === null) return null;
+    try {
+      return parseStore(text);
+    } catch {
+      return null;
+    }
+  };
+
+  const recover = async (disk) => {
+    const copy = `${path}.corrupt-${now()}`;
+    await host.fsOp({ op: 'write', path: copy, content: disk.corrupt.text });
+    status.corruptCopy = copy;
+    const reason = String(disk.corrupt.error?.message ?? disk.corrupt.error);
+    const backup = await readBackup();
+    await logRaw({ kind: 'corrupt', file: copy, error: reason, restoredFromBackup: backup !== null });
+    host.notify?.(`events.json could not be read (${reason}); the raw file is kept as ${copy}${backup ? ' and the previous version was restored' : ''}`);
+    return { text: null, entries: backup?.entries ?? new Map(), removed: backup?.removed ?? [], healed: true };
+  };
+
+  const logged = async (id) => {
+    const found = { removed: false, fired: false };
+    for (const file of [`${path}.log.1`, `${path}.log`]) {
+      const text = await textOf(file);
+      if (text === null) continue;
+      for (const line of text.split('\n')) {
+        if (!line.includes(id)) continue;
+        let entry = null;
+        try {
+          entry = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (entry.sub !== id) continue;
+        if (entry.kind === 'removed') found.removed = true;
+        if (entry.kind === 'fired') found.fired = true;
+      }
+    }
+    return found;
+  };
+
+  const gone = async (sub) => {
+    const outcome = await logged(sub.id);
+    return outcome.removed || (oneShot(sub) && outcome.fired);
+  };
+
+  const mergeDisk = async (disk) => {
+    const lost = [];
+    const tombstones = new Map(disk.removed.map((entry) => [entry.id, entry]));
+    for (const [id, entry] of disk.entries) {
+      if (removals.has(id)) continue;
+      const mine = subs.get(id);
+      if (mine) Object.assign(mine, mergeEntry(mine, entry));
+      else subs.set(id, entry);
+    }
+    for (const [id, mine] of [...subs]) {
+      if (disk.entries.has(id)) continue;
+      const tomb = tombstones.get(id);
+      if (tomb && tomb.at >= mine.createdAt) {
+        subs.delete(id);
+        pending.delete(id);
+      } else if (known.has(id)) {
+        if (await gone(mine)) {
+          subs.delete(id);
+          pending.delete(id);
+        } else {
+          lost.push({ kind: 'lost-entry', sub: id, restoredFrom: 'memory' });
+          pending.add(id);
+        }
+      }
+    }
+    return lost;
+  };
+
+  const restoreFromBackup = async (disk) => {
+    const backup = await readBackup();
+    const lost = [];
+    if (backup === null) return lost;
+    const tombstones = new Set([...disk.removed, ...backup.removed].map((entry) => entry.id));
+    for (const [id, entry] of backup.entries) {
+      if (subs.has(id) || removals.has(id) || tombstones.has(id)) continue;
+      if (await gone(entry)) continue;
+      subs.set(id, entry);
+      pending.add(id);
+      lost.push({ kind: 'lost-entry', sub: id, restoredFrom: 'events.json.bak' });
+    }
+    return lost;
+  };
+
+  const writeStore = async (disk) => {
+    const removed = new Map();
+    for (const entry of [...disk.removed, ...removals.values()]) removed.set(entry.id, entry);
+    for (const id of subs.keys()) removed.delete(id);
+    const document = { version: STORE_VERSION, subscriptions: [...subs.values()], removed: [...removed.values()].slice(-MAX_REMOVED) };
+    const text = `${JSON.stringify(document, null, 2)}\n`;
+    if (text === disk.text) return;
+    if (disk.text !== null) await host.fsOp({ op: 'write', path: `${path}.bak`, content: disk.text });
+    const temp = `${path}.tmp-${Math.floor(random() * 1e9).toString(36)}`;
+    try {
+      await host.fsOp({ op: 'write', path: temp, content: text });
+      await host.fsOp({ op: 'rename', from: temp, to: path });
+    } catch (error) {
+      await host.fsOp({ op: 'remove', path: temp, force: true }).catch(() => {});
+      throw error;
+    }
+  };
+
+  const transact = (mutate = () => {}) => exclusive(async () => {
+    const stored = await readStore();
+    const disk = stored.corrupt ? await recover(stored) : stored;
+    const lost = await mergeDisk(disk);
+    if (checkBackup) lost.push(...(await restoreFromBackup(disk)));
+    for (const entry of lost) await logRaw(entry);
+    const result = await mutate();
+    if (pending.size > 0 || removals.size > 0 || disk.healed) await writeStore(disk);
+    checkBackup = false;
+    removals.clear();
+    pending.clear();
+    known = new Set(subs.keys());
+    return result;
+  });
+
+  const load = () => {
+    loaded ??= transact().catch((error) => {
+      loaded = null;
+      throw error;
+    });
     return loaded;
   };
+
+  const mark = (sub) => {
+    sub.rev = (sub.rev ?? 0) + 1;
+    sub.updatedAt = now();
+    pending.add(sub.id);
+  };
+
+  const remove = (sub, reason) => {
+    subs.delete(sub.id);
+    pending.delete(sub.id);
+    removals.set(sub.id, { id: sub.id, at: now(), reason });
+  };
+
+  const persist = () => transact();
 
   const admitted = (sub, t) => {
     while (globalFires.length > 0 && t - globalFires[0] >= WINDOW_MS) globalFires.shift();
@@ -81,7 +287,7 @@ export const createEventBus = ({ host, path, actions = {}, limits = {}, now = ()
   const fire = async (sub, event, source) => {
     const t = now();
     const key = `${sub.id}|${JSON.stringify(event)}`;
-    for (const [known, at] of seen) if (t - at >= config.dedupeMs) seen.delete(known);
+    for (const [signature, at] of seen) if (t - at >= config.dedupeMs) seen.delete(signature);
     if (seen.has(key)) {
       await log({ kind: 'deduped', sub: sub.id, source });
       return 'deduped';
@@ -105,9 +311,14 @@ export const createEventBus = ({ host, path, actions = {}, limits = {}, now = ()
   return {
     path,
     load,
+    status: () => ({ ...status }),
     reload() {
       loaded = null;
+      checkBackup = true;
       subs.clear();
+      pending.clear();
+      removals.clear();
+      known = new Set();
       return load();
     },
     async on({ id, source, filter = null, every, at, daily, after, action, session = null }) {
@@ -126,27 +337,57 @@ export const createEventBus = ({ host, path, actions = {}, limits = {}, now = ()
       const atMs = at === undefined ? null : Date.parse(at);
       if (atMs !== null && Number.isNaN(atMs)) throw new TypeError(`at must be an ISO time; got "${at}"`);
       const dailyAt = daily === undefined ? null : String(daily);
-      const subId = id ?? newId();
-      if (subs.has(subId)) throw new TypeError(`a subscription named ${subId} already exists`);
-      const firstAt = everyInMs !== null ? now() + everyInMs : dailyAt !== null ? nextDaily(dailyAt, now()) : atMs;
-      const sub = { id: subId, source, session, filter, every: everyInMs, daily: dailyAt, after: idleMs, at: atMs, nextAt: source === 'idle' ? null : firstAt, armed: true, action, createdAt: now(), fired: 0, lastFiredAt: null };
-      subs.set(subId, sub);
-      await save();
+      let sub = null;
+      try {
+        await transact(() => {
+          const subId = id ?? newId();
+          if (subs.has(subId)) throw new TypeError(`a subscription named ${subId} already exists`);
+          const firstAt = everyInMs !== null ? now() + everyInMs : dailyAt !== null ? nextDaily(dailyAt, now()) : atMs;
+          sub = { id: subId, source, session, filter, every: everyInMs, daily: dailyAt, after: idleMs, at: atMs, nextAt: source === 'idle' ? null : firstAt, armed: true, action, createdAt: now(), updatedAt: now(), rev: 1, fired: 0, lastFiredAt: null };
+          subs.set(subId, sub);
+          pending.add(subId);
+        });
+      } catch (error) {
+        if (sub !== null) {
+          subs.delete(sub.id);
+          pending.delete(sub.id);
+        }
+        throw error;
+      }
       return { ...sub };
     },
     note: (entry) => log(entry),
     touch() {
       lastActivity = now();
-      for (const sub of subs.values()) if (sub.source === 'idle') sub.armed = true;
+      for (const sub of subs.values()) {
+        if (sub.source === 'idle' && !sub.armed) {
+          sub.armed = true;
+          mark(sub);
+        }
+      }
     },
-    async off(id) {
+    async off(id, reason = 'events_off') {
       await load();
-      const removed = subs.delete(id);
-      if (removed) await save();
-      return removed;
+      let sub = null;
+      try {
+        await transact(() => {
+          sub = subs.get(id) ?? null;
+          if (sub !== null) remove(sub, reason);
+        });
+      } catch (error) {
+        if (sub !== null) {
+          subs.set(id, sub);
+          removals.delete(id);
+        }
+        throw error;
+      }
+      if (sub === null) return false;
+      await log({ kind: 'removed', sub: id, reason }).catch(() => {});
+      return true;
     },
     async list() {
       await load();
+      await transact();
       return [...subs.values()].map((sub) => ({ ...sub }));
     },
     async tick(time = now()) {
@@ -154,11 +395,21 @@ export const createEventBus = ({ host, path, actions = {}, limits = {}, now = ()
       ticking = true;
       try {
         await load();
-        const due = [...subs.values()].filter((sub) => (sub.source === 'timer' && sub.nextAt !== null && sub.nextAt <= time) || (sub.source === 'idle' && sub.armed && time - lastActivity >= sub.after));
+        const refresh = async () => {
+          lastSync = time;
+          await transact();
+        };
+        if (lastSync === null || time - lastSync >= config.syncMs) await refresh();
+        const dueNow = () => [...subs.values()].filter((sub) => (sub.source === 'timer' && sub.nextAt !== null && sub.nextAt <= time) || (sub.source === 'idle' && sub.armed && time - lastActivity >= sub.after));
+        if (dueNow().length === 0) return [];
+        if (lastSync !== time) await refresh();
+        const due = dueNow();
         const fired = [];
         const failures = [];
+        const completed = [];
         for (const sub of due) {
           const previous = sub.nextAt;
+          mark(sub);
           try {
             if (sub.source === 'idle') {
               sub.armed = false;
@@ -169,21 +420,25 @@ export const createEventBus = ({ host, path, actions = {}, limits = {}, now = ()
             sub.armed = sub.nextAt !== null;
             const outcome = await fire(sub, { source: 'timer', at: time }, 'timer');
             if (outcome === 'fired') fired.push(sub.id);
-            if (sub.every === null && sub.daily === null && outcome === 'fired') subs.delete(sub.id);
-            if (sub.every === null && sub.daily === null && outcome !== 'fired') {
+            if (oneShot(sub) && outcome === 'fired') {
+              remove(sub, 'one-shot fired');
+              completed.push(sub);
+            }
+            if (oneShot(sub) && outcome !== 'fired') {
               sub.nextAt = previous;
               sub.armed = true;
             }
           } catch (error) {
             failures.push(error);
-            if (sub.source === 'timer' && sub.every === null && sub.daily === null) {
+            if (oneShot(sub)) {
               sub.nextAt = previous;
               sub.armed = true;
             }
             await log({ kind: 'action-failed', sub: sub.id, source: sub.source, error: String(error?.message ?? error) }).catch(() => {});
           }
         }
-        if (due.length > 0) await save();
+        await persist();
+        for (const sub of completed) await log({ kind: 'removed', sub: sub.id, reason: 'one-shot fired' }).catch(() => {});
         if (failures.length > 0) throw failures[0];
         return fired;
       } finally {
@@ -194,8 +449,13 @@ export const createEventBus = ({ host, path, actions = {}, limits = {}, now = ()
       await load();
       const hit = [...subs.values()].filter((sub) => sub.source === source && sub.source !== 'timer' && matchesFilter(sub.filter, event));
       const fired = [];
-      for (const sub of hit) if ((await fire(sub, event, source)) === 'fired') fired.push(sub.id);
-      if (hit.length > 0) await save();
+      for (const sub of hit) {
+        if ((await fire(sub, event, source)) === 'fired') {
+          fired.push(sub.id);
+          mark(sub);
+        }
+      }
+      if (hit.length > 0) await persist();
       return fired;
     },
   };
@@ -245,12 +505,15 @@ export const sourceInstructions = (registry) => [
   }),
 ].join('\n');
 
-export const eventTools = (bus, registry, { owner = () => null } = {}) => [
+export const eventTools = (bus, registry, { owner = () => null, ticker = null } = {}) => [
   defineTool('events_on', 'Subscribe to an event source (see the Event sources section for each source, its fields and an example). An action is { type: "prompt", prompt }, { type: "run_code", body } or { type: "notify", message }.', { source: { type: 'string' }, filter: { type: 'object' }, every: { type: 'string' }, at: { type: 'string' }, daily: { type: 'string' }, after: { type: 'string' }, action: { type: 'object' }, id: { type: 'string' } }, ['source', 'action'], async ({ source, ...rest }) => {
     if (!registry.has(source)) throw new Error(`unknown source "${source}"; registered sources: ${registry.names().join(', ')}`);
     return bus.on({ source, ...rest, session: owner() });
   }),
   defineTool('events_sources', 'List the event sources registered now, with their fields and an example.', {}, [], async () => registry.list().map(({ name, description, fields, example }) => ({ name, description, fields, example })), { idempotent: true }),
-  defineTool('events_off', 'Cancel an event subscription by id.', { id: { type: 'string' } }, ['id'], async ({ id }) => ({ removed: await bus.off(id) }), { idempotent: true }),
-  defineTool('events_list', 'List the event subscriptions with their source, action, fire count, next time and armed (a timer is armed while it has a next time; an idle subscription is armed until it fires).', {}, [], async () => bus.list(), { idempotent: true }),
+  defineTool('events_off', 'Cancel an event subscription by id. This is the only way a subscription is removed, apart from a one-time timer that has fired.', { id: { type: 'string' } }, ['id'], async ({ id }) => ({ removed: await bus.off(id) }), { idempotent: true }),
+  defineTool('events_list', 'List the event subscriptions with their source, action, fire count, next time and armed (a timer is armed while it has a next time; an idle subscription is armed until it fires). The list is read from the saved file. ticker says which window runs the clock for it: this-window, another-window (this window is queued behind it) or stopped (no clock is running, so nothing fires).', {}, [], async () => {
+    const rows = await bus.list();
+    return ticker === null ? rows : rows.map((row) => ({ ...row, ticker: ticker() }));
+  }, { idempotent: true }),
 ];
