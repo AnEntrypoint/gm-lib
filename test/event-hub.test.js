@@ -192,6 +192,25 @@ test('a schedule that came due while nothing ran fires once on start, not once p
   assert.equal((await hub.tick(clock.at)).length, 0);
 });
 
+test('a hub that starts ticking after another window ran reads the saved subscriptions first, and a timer that came due fires once', async (t) => {
+  const box = sandbox(t);
+  const clock = { at: Date.parse('2026-12-13T10:00:00Z') };
+  const now = () => clock.at;
+  const notes = [];
+  const host = { ...hostOn(box, scriptedProvider([]).fetch), notify: (text) => notes.push(text) };
+  const standby = createEventHub({ host, now, intervalMs: 3600000, limits: { perSubscription: 1000, global: 1000 } });
+  t.after(() => standby.close());
+  assert.deepEqual(await standby.bus.list(), []);
+  const active = createEventHub({ host, now, intervalMs: 3600000 });
+  await active.bus.on({ id: 'loop', source: 'timer', every: '1s', action: { type: 'notify', message: 'loop fired' } });
+  clock.at += 120000;
+  assert.deepEqual(await standby.start(), ['loop']);
+  assert.deepEqual(notes, ['loop fired']);
+  const [sub] = await standby.bus.list();
+  assert.equal(sub.fired, 1);
+  assert.equal(sub.nextAt, clock.at + 1000);
+});
+
 test('a notify subscription needs no session: the host callback runs and nothing is opened', async (t) => {
   const box = sandbox(t);
   const notes = [];

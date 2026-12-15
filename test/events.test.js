@@ -168,6 +168,89 @@ test('subscriptions persist in the host folder and a new bus on the same folder 
   assert.deepEqual((await busAt(host, clock, recorder().actions).list()).map((sub) => sub.id), ['keep-me']);
 });
 
+test('a recurring timer that came due across a reload fires once, continues from now on its cadence, and persists its count', async (t) => {
+  const { root, home } = sandbox(t);
+  const host = createNodeHost({ root, home });
+  const clock = { now: 1000000 };
+  const first = recorder();
+  const bus = busAt(host, clock, first.actions, { perSubscription: 1000, global: 1000 });
+  await bus.on({ id: 'loop', source: 'timer', every: '1s', action: { type: 'prompt', prompt: 'wake' } });
+  for (let step = 0; step < 4; step += 1) {
+    clock.now += 1000;
+    assert.deepEqual(await bus.tick(), ['loop']);
+  }
+  const saved = (await busAt(host, clock, recorder().actions).list())[0];
+  assert.equal(saved.fired, 4);
+  assert.equal(saved.nextAt, 1005000);
+  clock.now += 90000;
+  const second = recorder();
+  const reloaded = busAt(host, clock, second.actions, { perSubscription: 1000, global: 1000 });
+  assert.equal((await reloaded.list())[0].nextAt, 1005000);
+  assert.deepEqual(await reloaded.tick(), ['loop']);
+  assert.equal(second.calls.prompt.length, 1);
+  const after = (await reloaded.list())[0];
+  assert.equal(after.fired, 5);
+  assert.equal(after.nextAt, clock.now + 1000);
+  assert.deepEqual(await reloaded.tick(), []);
+  clock.now += 1000;
+  assert.deepEqual(await reloaded.tick(), ['loop']);
+  assert.equal(second.calls.prompt.length, 2);
+  assert.equal((await busAt(host, clock, recorder().actions).list())[0].fired, 6);
+});
+
+test('an action that throws still persists the advanced schedule and the fire count, lets the other due subscriptions run, and rethrows', async (t) => {
+  const { root, home } = sandbox(t);
+  const host = createNodeHost({ root, home });
+  const clock = { now: 1000000 };
+  const calls = [];
+  const actions = { prompt: async () => { throw new Error('delivery broke'); }, notify: async ({ sub }) => calls.push(sub.id), run_code: async () => {} };
+  const bus = busAt(host, clock, actions);
+  await bus.on({ id: 'bad', source: 'timer', every: '1s', action: { type: 'prompt', prompt: 'wake' } });
+  await bus.on({ id: 'good', source: 'timer', every: '1s', action: { type: 'notify', message: 'ok' } });
+  clock.now += 1000;
+  await assert.rejects(bus.tick(), /delivery broke/);
+  assert.deepEqual(calls, ['good']);
+  const stored = Object.fromEntries((await busAt(host, clock, actions).list()).map((sub) => [sub.id, sub]));
+  assert.equal(stored.bad.nextAt, clock.now + 1000);
+  assert.equal(stored.bad.fired, 1);
+  assert.equal(stored.good.nextAt, clock.now + 1000);
+  clock.now += 1000;
+  await assert.rejects(bus.tick(), /delivery broke/);
+  assert.deepEqual(calls, ['good', 'good']);
+  const log = (await host.fsOp({ op: 'read', path: join(home, 'events.json.log') })).text;
+  assert.match(log, /"kind":"action-failed","sub":"bad"/);
+});
+
+test('a one-shot timer whose action throws stays armed and fires on a later tick', async (t) => {
+  const { root, home } = sandbox(t);
+  const clock = { now: 1000000 };
+  let broken = true;
+  const calls = [];
+  const bus = busAt(createNodeHost({ root, home }), clock, { prompt: async () => { if (broken) throw new Error('not yet'); calls.push('sent'); }, notify: async () => {}, run_code: async () => {} });
+  await bus.on({ id: 'once', source: 'timer', at: new Date(1001000).toISOString(), action: { type: 'prompt', prompt: 'wake' } });
+  clock.now = 1001000;
+  await assert.rejects(bus.tick(), /not yet/);
+  assert.equal((await bus.list())[0].armed, true);
+  broken = false;
+  clock.now = 1002000;
+  assert.deepEqual(await bus.tick(), ['once']);
+  assert.deepEqual(calls, ['sent']);
+  assert.deepEqual(await bus.list(), []);
+});
+
+test('reload replaces the in-memory subscriptions with what is saved, so a bus that waited behind another picks up its changes', async (t) => {
+  const { root, home } = sandbox(t);
+  const host = createNodeHost({ root, home });
+  const clock = { now: 1000000 };
+  const standby = busAt(host, clock, recorder().actions);
+  assert.deepEqual(await standby.list(), []);
+  const active = busAt(host, clock, recorder().actions);
+  await active.on({ id: 'added', source: 'timer', every: '1m', action: { type: 'notify', message: 'tick' } });
+  assert.deepEqual(await standby.list(), []);
+  await standby.reload();
+  assert.deepEqual((await standby.list()).map((sub) => sub.id), ['added']);
+});
+
 test('invalid subscriptions are refused with the reason', async (t) => {
   const { root, home } = sandbox(t);
   const bus = busAt(createNodeHost({ root, home }), { now: 0 }, recorder().actions);
