@@ -105,6 +105,11 @@ export const createEventBus = ({ host, path, actions = {}, limits = {}, now = ()
   return {
     path,
     load,
+    reload() {
+      loaded = null;
+      subs.clear();
+      return load();
+    },
     async on({ id, source, filter = null, every, at, daily, after, action, session = null }) {
       await load();
       if (typeof source !== 'string' || source === '') throw new TypeError('source must be a registered source name');
@@ -151,24 +156,35 @@ export const createEventBus = ({ host, path, actions = {}, limits = {}, now = ()
         await load();
         const due = [...subs.values()].filter((sub) => (sub.source === 'timer' && sub.nextAt !== null && sub.nextAt <= time) || (sub.source === 'idle' && sub.armed && time - lastActivity >= sub.after));
         const fired = [];
+        const failures = [];
         for (const sub of due) {
-          if (sub.source === 'idle') {
-            sub.armed = false;
-            if ((await fire(sub, { source: 'idle', idleMs: time - lastActivity }, 'idle')) === 'fired') fired.push(sub.id);
-            continue;
-          }
           const previous = sub.nextAt;
-          sub.nextAt = sub.every !== null ? time + sub.every : sub.daily !== null ? nextDaily(sub.daily, time) : null;
-          sub.armed = sub.nextAt !== null;
-          const outcome = await fire(sub, { source: 'timer', at: time }, 'timer');
-          if (outcome === 'fired') fired.push(sub.id);
-          if (sub.every === null && sub.daily === null && outcome === 'fired') subs.delete(sub.id);
-          if (sub.every === null && sub.daily === null && outcome !== 'fired') {
-            sub.nextAt = previous;
-            sub.armed = true;
+          try {
+            if (sub.source === 'idle') {
+              sub.armed = false;
+              if ((await fire(sub, { source: 'idle', idleMs: time - lastActivity }, 'idle')) === 'fired') fired.push(sub.id);
+              continue;
+            }
+            sub.nextAt = sub.every !== null ? time + sub.every : sub.daily !== null ? nextDaily(sub.daily, time) : null;
+            sub.armed = sub.nextAt !== null;
+            const outcome = await fire(sub, { source: 'timer', at: time }, 'timer');
+            if (outcome === 'fired') fired.push(sub.id);
+            if (sub.every === null && sub.daily === null && outcome === 'fired') subs.delete(sub.id);
+            if (sub.every === null && sub.daily === null && outcome !== 'fired') {
+              sub.nextAt = previous;
+              sub.armed = true;
+            }
+          } catch (error) {
+            failures.push(error);
+            if (sub.source === 'timer' && sub.every === null && sub.daily === null) {
+              sub.nextAt = previous;
+              sub.armed = true;
+            }
+            await log({ kind: 'action-failed', sub: sub.id, source: sub.source, error: String(error?.message ?? error) }).catch(() => {});
           }
         }
         if (due.length > 0) await save();
+        if (failures.length > 0) throw failures[0];
         return fired;
       } finally {
         ticking = false;

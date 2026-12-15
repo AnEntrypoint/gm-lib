@@ -114,6 +114,7 @@ export const createEventHub = ({ host, settings, sessionOptions = {}, openSessio
     tick: (time) => bus.tick(time),
     async start() {
       if (timer === null) {
+        await bus.reload();
         timer = setInterval(() => {
           bus.tick().catch((error) => fail(error, { source: 'timer' }));
         }, intervalMs);
