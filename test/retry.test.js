@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { callModel, resolveProvider } from '../src/index.js';
+import { callModel, gmSettings, resolveProvider } from '../src/index.js';
 import { fakeSettings, scriptedProvider } from '../src/testing/fake-provider.js';
 
 const message = [{ role: 'user', content: 'hi' }];
@@ -77,4 +77,9 @@ test('a 404 and a 401 say what to check, without a retry', async () => {
     });
     assert.equal(calls, 1);
   }
+});
+
+test('a provider without a name is called by its host in errors', async () => {
+  const unnamed = resolveProvider(gmSettings({ apiKey: 'k', model: 'm', baseUrl: 'https://api.example.test/v1' }));
+  assert.equal(unnamed.name, 'api.example.test');
 });

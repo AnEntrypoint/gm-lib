@@ -24,10 +24,12 @@ export const lastAssistantText = (messages) => {
   return last ? last.text.trim() : '';
 };
 
+const hostOf = (baseUrl) => { try { return new URL(baseUrl).host; } catch { return ''; } };
+
 const providerOptions = (settings, model) => ({
   apiKey: settings.apiKey,
   model: { id: model || settings.model || undefined, effort: settings.effort },
-  provider: { name: settings.providerName || 'custom', baseUrl: settings.baseUrl, protocol: settings.protocol, models: settings.models, fallbacks: settings.fallbacks ?? [] },
+  provider: { name: settings.providerName || hostOf(settings.baseUrl), baseUrl: settings.baseUrl, protocol: settings.protocol, models: settings.models, fallbacks: settings.fallbacks ?? [] },
 });
 
 const contextTokensOf = (usage) => (usage?.inputTokens === undefined ? undefined : usage.inputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0));

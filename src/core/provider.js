@@ -56,7 +56,7 @@ export const resolveProvider = (settings = gmSettings()) => {
     throw new Error('gm: the provider baseUrl must be an absolute URL');
   }
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) throw new Error('gm: the provider baseUrl must use https, or http on localhost');
-  return { name: settings.providerName || 'custom', protocol, endpoint: `${base}${PROTOCOLS[protocol]}`, model: settings.model, models: settings.models, fallbacks: settings.fallbacks ?? [], ...(settings.retry ? { retry: settings.retry } : {}) };
+  return { name: settings.providerName || url.host, protocol, endpoint: `${base}${PROTOCOLS[protocol]}`, model: settings.model, models: settings.models, fallbacks: settings.fallbacks ?? [], ...(settings.retry ? { retry: settings.retry } : {}) };
 };
 
 export const modelLabel = (provider) => `${provider.name}/${provider.model}`;
