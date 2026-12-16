@@ -193,6 +193,8 @@ export const usageOf = (raw) => {
   return Object.fromEntries(Object.entries(usage).filter(([, value]) => value !== undefined));
 };
 
+const CALL_FINISH = new Set(['tool_calls', 'function_call', 'tool_use']);
+
 const readChat = async (events, onDelta) => {
   const out = { text: '', reasoning: '', toolCalls: [], finishReason: null, usage: {} };
   const partial = [];
@@ -405,6 +407,17 @@ const attemptModel = async ({ provider, apiKey, system, messages, tools, effort,
     if (!response.body) throw new Error(`${provider.name} sent no response body`);
     const events = sseEvents(response.body, signal);
     const result = provider.protocol === 'anthropic-messages' ? await readMessages(events, onDelta) : await readChat(events, onDelta);
+    if (CALL_FINISH.has(result.finishReason) && result.toolCalls.length === 0) {
+      failure = new Error(`${provider.name} ended the turn with finish_reason "${result.finishReason}" but sent no tool call`);
+      onEvent({ type: 'transport.error', attempt, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });
+      if (attempt < retry.attempts) {
+        const waitMs = backoffMs(retry, attempt);
+        onEvent({ type: 'transport.retry', attempt, nextAttempt: attempt + 1, waitMs, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });
+        await sleep(waitMs, signal);
+        continue;
+      }
+      return { failure, retryable: true };
+    }
     return { result: { ...result, stopReason: FINISH[result.finishReason] ?? 'end_turn' } };
   }
   return { failure: failure ?? new Error('the model request failed'), retryable: true };

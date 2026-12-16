@@ -47,3 +47,21 @@ test('a 503 that persists is an outage, and a 429 that persists is reported as r
     return true;
   });
 });
+
+test('a stream that ends with finish_reason tool_calls but carries no call is retried, then reported', async () => {
+  const empty = () => new Response(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: 'I will begin', tool_calls: [] }, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] })}\n\ndata: [DONE]\n\n`, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  const chat = scriptedProvider([{ tools: [{ name: 'list_projects', args: {} }] }]);
+  let calls = 0;
+  const events = [];
+  const recovering = async (url, init) => {
+    calls += 1;
+    return calls === 1 ? empty() : chat.fetch(url, init);
+  };
+  const result = await callModel({ provider: provider(), apiKey: 'k-empty-calls', system: '', messages: message, tools: [], fetch: recovering, onEvent: (event) => events.push(event) });
+  assert.equal(result.toolCalls.length, 1);
+  assert.equal(calls, 2);
+  assert.match(events.find((event) => event.type === 'transport.retry').error, /finish_reason "tool_calls" but sent no tool call/);
+  calls = 0;
+  await assert.rejects(callModel({ provider: provider(), apiKey: 'k-empty-calls', system: '', messages: message, tools: [], fetch: async () => { calls += 1; return empty(); } }), /ended the turn with finish_reason "tool_calls" but sent no tool call/);
+  assert.equal(calls, 4);
+});
