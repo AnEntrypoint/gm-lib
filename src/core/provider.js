@@ -8,6 +8,12 @@ const retryOf = (provider) => ({ ...DEFAULT_RETRY, ...(provider.retry ?? {}) });
 const backoffMs = (retry, attempt) => Math.min(retry.maxMs, retry.baseMs * 2 ** (attempt - 1));
 const outageError = (provider, attempts, cause) => new Error(`network or provider outage: ${provider.name} at ${new URL(provider.endpoint).host} did not answer after ${attempts} attempts (${cause.message}); check the network and the provider's status before the key or the model`);
 
+const statusHint = (status, provider) => {
+  if (status === 401 || status === 403) return `; the key was not accepted: check the API key for ${new URL(provider.endpoint).host}`;
+  if (status === 404) return `; the endpoint or model was not found: check the model id (${provider.model}) and the base URL`;
+  return '';
+};
+
 const keyRefused = (status, detail) => status === 402 || (status === 403 && /limit|credit|quota|billing/i.test(detail));
 
 const isRetryableStatus = (status) => status === 429 || (status >= 500 && status <= 599 && status !== 501 && status !== 505);
@@ -392,7 +398,7 @@ const attemptModel = async ({ provider, apiKey, system, messages, tools, effort,
     }
     if (!response.ok) {
       const detail = redact((await response.text().catch(() => '')).slice(0, 400), apiKey);
-      failure = new Error(`${provider.name} answered HTTP ${response.status}${detail ? `: ${detail}` : ''}`);
+      failure = new Error(`${provider.name} answered HTTP ${response.status}${detail ? `: ${detail}` : ''}${statusHint(response.status, provider)}`);
       failure.status = response.status;
       if (!isRetryableStatus(response.status) && !keyRefused(response.status, detail)) throw failure;
       if (keyRefused(response.status, detail)) return { failure, retryable: true };
