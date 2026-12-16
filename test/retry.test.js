@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { callModel, resolveProvider } from '../src/index.js';
+import { callModel, gmSettings, resolveProvider } from '../src/index.js';
 import { fakeSettings, scriptedProvider } from '../src/testing/fake-provider.js';
 
 const message = [{ role: 'user', content: 'hi' }];
@@ -64,4 +64,22 @@ test('a stream that ends with finish_reason tool_calls but carries no call is re
   calls = 0;
   await assert.rejects(callModel({ provider: provider(), apiKey: 'k-empty-calls', system: '', messages: message, tools: [], fetch: async () => { calls += 1; return empty(); } }), /ended the turn with finish_reason "tool_calls" but sent no tool call/);
   assert.equal(calls, 4);
+});
+
+test('a 404 and a 401 say what to check, without a retry', async () => {
+  for (const [status, hint] of [[404, /model was not found: check the model id \(.+\) and the base URL/], [401, /key was not accepted: check the API key for fake\.invalid/]]) {
+    let calls = 0;
+    const fetch = async () => { calls += 1; return new Response('nope', { status }); };
+    await assert.rejects(callModel({ provider: provider(), apiKey: `k-${status}`, system: '', messages: message, tools: [], fetch }), (error) => {
+      assert.match(error.message, new RegExp(`answered HTTP ${status}: nope`));
+      assert.match(error.message, hint);
+      return true;
+    });
+    assert.equal(calls, 1);
+  }
+});
+
+test('a provider without a name is called by its host in errors', async () => {
+  const unnamed = resolveProvider(gmSettings({ apiKey: 'k', model: 'm', baseUrl: 'https://api.example.test/v1' }));
+  assert.equal(unnamed.name, 'api.example.test');
 });
