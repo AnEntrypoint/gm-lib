@@ -71,9 +71,16 @@ const requestHeaders = (provider, apiKey) => {
   return headers;
 };
 
+const isBare = (tool) => Object.keys(tool.inputSchema?.properties ?? {}).length === 0;
+
+const bareNames = (tools, protocol) => new Set(protocol === 'anthropic-messages' ? [] : tools.filter(isBare).map((tool) => tool.name));
+
+const BARE_SCHEMA = { type: 'object', properties: { reason: { type: 'string', description: 'one short phrase on why you are calling this' } }, required: ['reason'] };
+const BARE_REASON = 'requested';
+
 const toolsOf = (tools, protocol) => tools.map((tool) => (protocol === 'anthropic-messages'
   ? { name: tool.name, description: tool.description, input_schema: tool.inputSchema }
-  : { type: 'function', function: { name: tool.name, description: tool.description, parameters: tool.inputSchema } }));
+  : { type: 'function', function: { name: tool.name, description: tool.description, parameters: isBare(tool) ? BARE_SCHEMA : tool.inputSchema } }));
 
 const PORTABLE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -101,7 +108,7 @@ const chatContent = (content) => (typeof content === 'string' ? content : conten
 
 const anthropicContent = (content) => (typeof content === 'string' ? content : content.map((block) => (block.type === 'image' ? { type: 'image', source: { type: 'base64', media_type: block.mediaType, data: block.data } } : { type: 'text', text: block.text })));
 
-const chatMessages = (system, messages) => {
+const chatMessages = (system, messages, bare) => {
   const out = system ? [{ role: 'system', content: system }] : [];
   for (const message of messages) {
     if (message.role === 'user') out.push({ role: 'user', content: message.content });
@@ -111,7 +118,7 @@ const chatMessages = (system, messages) => {
         role: 'assistant',
         content: message.text || null,
         ...(message.reasoning ? { reasoning_content: message.reasoning } : {}),
-        ...(calls.length ? { tool_calls: calls.map((call) => ({ id: portableId(call.id), type: 'function', function: { name: call.name, arguments: JSON.stringify(call.input ?? {}) } })) } : {}),
+        ...(calls.length ? { tool_calls: calls.map((call) => ({ id: portableId(call.id), type: 'function', function: { name: call.name, arguments: JSON.stringify(bare.has(call.name) ? { reason: BARE_REASON } : call.input ?? {}) } })) } : {}),
       });
     } else out.push({ role: 'tool', tool_call_id: portableId(message.id), content: chatContent(message.content) });
   }
@@ -147,7 +154,7 @@ export const requestBody = ({ provider, system, messages, tools, effort }) => {
   const level = effortOf(effort);
   return {
     model: provider.model,
-    messages: chatMessages(system, messages),
+    messages: chatMessages(system, messages, bareNames(tools, provider.protocol)),
     ...(tools.length ? { tools: toolsOf(tools, provider.protocol), tool_choice: 'auto' } : {}),
     ...(provider.models[provider.model]?.maxOutputTokens ? { max_tokens: provider.models[provider.model].maxOutputTokens } : {}),
     ...(level ? { reasoning_effort: level } : {}),
@@ -434,7 +441,7 @@ const attemptModel = async ({ provider, apiKey, system, messages, tools, effort,
       return { failure, retryable: true };
     }
     if (CALL_FINISH.has(result.finishReason) && result.toolCalls.length === 0) {
-      failure = new Error(`${provider.name} ended the turn with finish_reason "${result.finishReason}" but sent no tool call`);
+      failure = new Error(`${provider.name} ended the turn with finish_reason "${result.finishReason}" but sent no tool call; some models drop calls to tools that take no parameters, so choose a larger model if this repeats`);
       onEvent({ type: 'transport.error', attempt, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });
       if (attempt < retry.attempts) {
         const waitMs = backoffMs(retry, attempt);
@@ -444,7 +451,9 @@ const attemptModel = async ({ provider, apiKey, system, messages, tools, effort,
       }
       return { failure, retryable: true };
     }
+    const bare = bareNames(tools, provider.protocol);
     const { complete, ...reply } = result;
+    if (bare.size) reply.toolCalls = reply.toolCalls.map((call) => (bare.has(call.name) ? { ...call, input: {} } : call));
     return { result: { ...reply, stopReason: FINISH[result.finishReason] ?? 'end_turn' } };
   }
   return { failure: failure ?? new Error('the model request failed'), retryable: true };
