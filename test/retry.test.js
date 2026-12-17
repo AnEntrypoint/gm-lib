@@ -122,3 +122,23 @@ test('an HTTP error whose body is JSON reports the provider message, not the raw
   });
   await assert.rejects(callModel({ provider: provider(), apiKey: 'k-json', system: '', messages: message, tools: [], fetch: body('plain text failure') }), /answered HTTP 400: plain text failure/);
 });
+
+test('a gateway 400 that the model wrote a tool call which is not valid JSON is retried, and a long body still reports its message', async () => {
+  const chat = scriptedProvider([{ text: 'recovered' }]);
+  const long = `Unexpected token 'L', ..."reason": List avail"... is not valid JSON ${'x'.repeat(600)}`;
+  let calls = 0;
+  const fetch = async (url, init) => {
+    calls += 1;
+    if (calls === 1) return new Response(JSON.stringify({ error: { type: 'unexpected', message: long } }), { status: 400, headers: { 'content-type': 'application/json' } });
+    return chat.fetch(url, init);
+  };
+  const result = await callModel({ provider: provider(), apiKey: 'k-malformed', system: '', messages: message, tools: [], fetch });
+  assert.equal(result.text, 'recovered');
+  assert.equal(calls, 2);
+  const always = async () => new Response(JSON.stringify({ error: { type: 'unexpected', message: long } }), { status: 400, headers: { 'content-type': 'application/json' } });
+  await assert.rejects(callModel({ provider: provider(), apiKey: 'k-malformed', system: '', messages: message, tools: [], fetch: always }), (error) => {
+    assert.match(error.message, /answered HTTP 400: Unexpected token 'L'/);
+    assert.ok(!error.message.includes('{"error"'));
+    return true;
+  });
+});

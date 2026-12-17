@@ -216,6 +216,8 @@ const plainDetail = (text) => {
   }
 };
 
+const MALFORMED_CALL = /is not valid JSON|Unexpected token .* in JSON/i;
+
 const CALL_FINISH = new Set(['tool_calls', 'function_call', 'tool_use']);
 
 const readChat = async (events, onDelta) => {
@@ -423,10 +425,11 @@ const attemptModel = async ({ provider, apiKey, system, messages, tools, effort,
       onEvent({ type: 'transport.budget', budget, timestamp: performance.now() });
     }
     if (!response.ok) {
-      const detail = redact((await response.text().catch(() => '')).slice(0, 400), apiKey);
-      failure = new Error(`${provider.name} answered HTTP ${response.status}${detail ? `: ${plainDetail(detail)}` : ''}${statusHint(response.status, provider)}`);
+      const detail = redact(await response.text().catch(() => ''), apiKey);
+      const message = plainDetail(detail).slice(0, 400);
+      failure = new Error(`${provider.name} answered HTTP ${response.status}${message ? `: ${message}` : ''}${statusHint(response.status, provider)}`);
       failure.status = response.status;
-      if (!isRetryableStatus(response.status) && !keyRefused(response.status, detail)) throw failure;
+      if (!isRetryableStatus(response.status) && !keyRefused(response.status, detail) && !MALFORMED_CALL.test(message)) throw failure;
       if (keyRefused(response.status, detail)) return { failure, retryable: true };
       if (attempt < retry.attempts) {
         const waitMs = retryDelayMs(response, attempt, retry);
