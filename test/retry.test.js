@@ -83,3 +83,18 @@ test('a provider without a name is called by its host in errors', async () => {
   const unnamed = resolveProvider(gmSettings({ apiKey: 'k', model: 'm', baseUrl: 'https://api.example.test/v1' }));
   assert.equal(unnamed.name, 'api.example.test');
 });
+
+test('a stream that is cut before any finish_reason or [DONE] fails instead of passing a partial reply off as complete', async () => {
+  const chunk = (content) => `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content }, finish_reason: null }] })}\n\n`;
+  const cut = (body) => async () => new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  await assert.rejects(callModel({ provider: provider(), apiKey: 'k-cut', system: '', messages: message, tools: [], fetch: cut(chunk('partial answer')) }), /closed the stream before the reply finished/);
+  let calls = 0;
+  const chat = scriptedProvider([{ text: 'whole answer' }]);
+  const flaky = async (url, init) => {
+    calls += 1;
+    return calls === 1 ? cut('')() : chat.fetch(url, init);
+  };
+  const result = await callModel({ provider: provider(), apiKey: 'k-cut-empty', system: '', messages: message, tools: [], fetch: flaky });
+  assert.equal(result.text, 'whole answer');
+  assert.equal(calls, 2);
+});

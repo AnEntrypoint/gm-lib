@@ -497,7 +497,7 @@ export const createSourceRegistry = (extra = []) => {
 export const sourceInstructions = (registry) => [
   '# Event sources',
   '',
-  'Subscribe with events_on({ source, filter?, every?, at?, action }); cancel with events_off({ id }); see subscriptions with events_list(). An action is { type: "prompt", prompt }, { type: "run_code", body } or { type: "notify", message }. A filter matches event fields: a string is a substring, anything else must be equal.',
+  'Subscribe with events_on({ source, filter?, every?, at?, action }); cancel with events_off({ id }); see subscriptions with events_list(). An action is { type: "prompt", prompt }, { type: "run_code", body } or { type: "notify", message }. A filter matches event fields: a string is a case-insensitive substring, anything else must be equal.',
   '',
   ...registry.list().flatMap((source) => {
     const fields = Object.entries(source.fields).map(([name, spec]) => `${name} (${spec.type}: ${spec.description})`);

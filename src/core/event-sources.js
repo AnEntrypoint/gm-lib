@@ -1,4 +1,4 @@
-export const matchesFilter = (filter, event) => !filter || Object.entries(filter).every(([field, expected]) => (typeof expected === 'string' ? String(event[field] ?? '').includes(expected) : event[field] === expected));
+export const matchesFilter = (filter, event) => !filter || Object.entries(filter).every(([field, expected]) => (typeof expected === 'string' ? String(event[field] ?? '').toLowerCase().includes(expected.toLowerCase()) : event[field] === expected));
 
 export const matchesTrigger = ({ type, match }, event) => event.type === type && matchesFilter({ value: String(match ?? '') }, event);
 
