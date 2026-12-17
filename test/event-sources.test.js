@@ -61,6 +61,7 @@ test('matchesFilter is the hub matcher and matchesTrigger is its { type, match }
   assert.equal(matchesFilter(null, event), true);
   assert.equal(matchesFilter({ type: 'write', value: '/notes/' }, event), true);
   assert.equal(matchesFilter({ value: '/other/' }, event), false);
+  assert.equal(matchesFilter({ value: '/NOTES/' }, event), true);
   assert.equal(matchesFilter({ tab: 2 }, event), true);
   assert.equal(matchesFilter({ tab: 3 }, event), false);
   assert.equal(matchesTrigger({ type: 'write', match: 'notes' }, event), true);
