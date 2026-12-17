@@ -205,7 +205,10 @@ const readChat = async (events, onDelta) => {
   const out = { text: '', reasoning: '', toolCalls: [], finishReason: null, usage: {} };
   const partial = [];
   for await (const data of events) {
-    if (data === '[DONE]') break;
+    if (data === '[DONE]') {
+      out.complete = true;
+      break;
+    }
     let chunk;
     try {
       chunk = JSON.parse(data);
@@ -235,7 +238,10 @@ const readChat = async (events, onDelta) => {
         onDelta({ type: 'tool_args_delta', id: slot.id || null, index: call.index ?? 0, name: slot.name, delta: call.function.arguments });
       }
     }
-    if (choice.finish_reason) out.finishReason = choice.finish_reason;
+    if (choice.finish_reason) {
+      out.finishReason = choice.finish_reason;
+      out.complete = true;
+    }
   }
   out.toolCalls = partial.filter(Boolean).map((slot, index) => ({ id: slot.id || `call_${Date.now().toString(36)}_${index}`, name: slot.name, input: argumentsOf(slot.arguments) }));
   return out;
@@ -265,9 +271,12 @@ const readMessages = async (events, onDelta) => {
         onDelta({ type: 'tool_args_delta', id: blocks[event.index].id ?? null, index: event.index, name: blocks[event.index].name, delta: delta.partial_json });
       }
     } else if (event.type === 'message_delta') {
-      if (event.delta?.stop_reason) out.finishReason = event.delta.stop_reason;
+      if (event.delta?.stop_reason) {
+        out.finishReason = event.delta.stop_reason;
+        out.complete = true;
+      }
       out.usage = { ...out.usage, ...usageOf(event.usage) };
-    }
+    } else if (event.type === 'message_stop') out.complete = true;
   }
   out.toolCalls = blocks.filter((block) => block?.type === 'tool_use').map((block) => ({ id: block.id, name: block.name, input: argumentsOf(block.json) }));
   return out;
@@ -413,6 +422,17 @@ const attemptModel = async ({ provider, apiKey, system, messages, tools, effort,
     if (!response.body) throw new Error(`${provider.name} sent no response body`);
     const events = sseEvents(response.body, signal);
     const result = provider.protocol === 'anthropic-messages' ? await readMessages(events, onDelta) : await readChat(events, onDelta);
+    if (result.complete !== true) {
+      failure = new Error(`${provider.name} closed the stream before the reply finished (no finish_reason and no [DONE]); the reply received so far is incomplete`);
+      onEvent({ type: 'transport.error', attempt, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });
+      if (attempt < retry.attempts && result.text === '' && result.toolCalls.length === 0) {
+        const waitMs = backoffMs(retry, attempt);
+        onEvent({ type: 'transport.retry', attempt, nextAttempt: attempt + 1, waitMs, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });
+        await sleep(waitMs, signal);
+        continue;
+      }
+      return { failure, retryable: true };
+    }
     if (CALL_FINISH.has(result.finishReason) && result.toolCalls.length === 0) {
       failure = new Error(`${provider.name} ended the turn with finish_reason "${result.finishReason}" but sent no tool call`);
       onEvent({ type: 'transport.error', attempt, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });
@@ -424,7 +444,8 @@ const attemptModel = async ({ provider, apiKey, system, messages, tools, effort,
       }
       return { failure, retryable: true };
     }
-    return { result: { ...result, stopReason: FINISH[result.finishReason] ?? 'end_turn' } };
+    const { complete, ...reply } = result;
+    return { result: { ...reply, stopReason: FINISH[result.finishReason] ?? 'end_turn' } };
   }
   return { failure: failure ?? new Error('the model request failed'), retryable: true };
 };
