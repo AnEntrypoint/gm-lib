@@ -113,3 +113,12 @@ test('a tool with no parameters is offered to chat providers with one required r
   await callModel({ provider: provider(), apiKey: 'k-bare', system: '', messages: [...message, { role: 'assistant', text: '', toolCalls: [{ id: 'c1', name: 'list_projects', input: {} }] }, { role: 'tool', id: 'c1', content: 'ok' }], tools: [bare], fetch });
   assert.equal(sent[1].messages.find((entry) => entry.tool_calls).tool_calls[0].function.arguments, '{"reason":"requested"}');
 });
+
+test('an HTTP error whose body is JSON reports the provider message, not the raw body', async () => {
+  const body = (text) => async () => new Response(text, { status: 400, headers: { 'content-type': 'application/json' } });
+  await assert.rejects(callModel({ provider: provider(), apiKey: 'k-json', system: '', messages: message, tools: [], fetch: body('{"error":{"message":"context length exceeded","type":"invalid_request_error"}}') }), (error) => {
+    assert.match(error.message, /answered HTTP 400: context length exceeded$/);
+    return true;
+  });
+  await assert.rejects(callModel({ provider: provider(), apiKey: 'k-json', system: '', messages: message, tools: [], fetch: body('plain text failure') }), /answered HTTP 400: plain text failure/);
+});

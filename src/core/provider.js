@@ -206,6 +206,16 @@ export const usageOf = (raw) => {
   return Object.fromEntries(Object.entries(usage).filter(([, value]) => value !== undefined));
 };
 
+const plainDetail = (text) => {
+  try {
+    const body = JSON.parse(text);
+    const message = body?.error?.message ?? body?.message ?? (typeof body?.error === 'string' ? body.error : undefined);
+    return typeof message === 'string' && message.trim() ? message.trim() : text;
+  } catch {
+    return text;
+  }
+};
+
 const CALL_FINISH = new Set(['tool_calls', 'function_call', 'tool_use']);
 
 const readChat = async (events, onDelta) => {
@@ -414,7 +424,7 @@ const attemptModel = async ({ provider, apiKey, system, messages, tools, effort,
     }
     if (!response.ok) {
       const detail = redact((await response.text().catch(() => '')).slice(0, 400), apiKey);
-      failure = new Error(`${provider.name} answered HTTP ${response.status}${detail ? `: ${detail}` : ''}${statusHint(response.status, provider)}`);
+      failure = new Error(`${provider.name} answered HTTP ${response.status}${detail ? `: ${plainDetail(detail)}` : ''}${statusHint(response.status, provider)}`);
       failure.status = response.status;
       if (!isRetryableStatus(response.status) && !keyRefused(response.status, detail)) throw failure;
       if (keyRefused(response.status, detail)) return { failure, retryable: true };
