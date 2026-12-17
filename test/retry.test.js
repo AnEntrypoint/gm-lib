@@ -98,3 +98,18 @@ test('a stream that is cut before any finish_reason or [DONE] fails instead of p
   assert.equal(result.text, 'whole answer');
   assert.equal(calls, 2);
 });
+
+test('a tool with no parameters is offered to chat providers with one required reason, and the reason is removed before the call reaches the tool', async () => {
+  const bare = { name: 'list_projects', description: 'list', inputSchema: { type: 'object', properties: {} } };
+  const sent = [];
+  const sse = (args) => `data: ${JSON.stringify({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'c1', type: 'function', function: { name: 'list_projects', arguments: args } }] }, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] })}\n\ndata: [DONE]\n\n`;
+  const fetch = async (url, init) => {
+    sent.push(JSON.parse(init.body));
+    return new Response(sse('{"reason":"to see the projects"}'), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  };
+  const result = await callModel({ provider: provider(), apiKey: 'k-bare', system: '', messages: message, tools: [bare], fetch });
+  assert.deepEqual(sent[0].tools[0].function.parameters.required, ['reason']);
+  assert.deepEqual(result.toolCalls[0].input, {});
+  await callModel({ provider: provider(), apiKey: 'k-bare', system: '', messages: [...message, { role: 'assistant', text: '', toolCalls: [{ id: 'c1', name: 'list_projects', input: {} }] }, { role: 'tool', id: 'c1', content: 'ok' }], tools: [bare], fetch });
+  assert.equal(sent[1].messages.find((entry) => entry.tool_calls).tool_calls[0].function.arguments, '{"reason":"requested"}');
+});
