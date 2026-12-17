@@ -434,7 +434,7 @@ const attemptModel = async ({ provider, apiKey, system, messages, tools, effort,
       return { failure, retryable: true };
     }
     if (CALL_FINISH.has(result.finishReason) && result.toolCalls.length === 0) {
-      failure = new Error(`${provider.name} ended the turn with finish_reason "${result.finishReason}" but sent no tool call`);
+      failure = new Error(`${provider.name} ended the turn with finish_reason "${result.finishReason}" but sent no tool call; some models drop calls to tools that take no parameters, so choose a larger model if this repeats`);
       onEvent({ type: 'transport.error', attempt, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });
       if (attempt < retry.attempts) {
         const waitMs = backoffMs(retry, attempt);
