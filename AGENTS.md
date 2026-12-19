@@ -32,6 +32,7 @@ Buildless to iterate, built to distribute: source runs as written under plain `n
 - Settings: `GM_API_KEY`, `OPENROUTER_API_KEY` or `OPENROUTER_KEY`, then `GM_MODEL` (default `auto`), `GM_BASE_URL` (default OpenRouter). `--env-file` is read explicitly; a `.env` in the working directory is not read on its own.
 - `auto` lists `/models` and `/key`: a key with no credit gets free models only. `scripts/witness-live.mjs` uses it.
 - The tests drive everything through `gm-lib/testing` (`src/testing/fake-provider.js`), a scripted SSE provider usable as `host.fetch` or as a local HTTP server; consumers import it from there, so it never depends on them.
+- `createFsOps` reads at most `maxBytes + 1` bytes of a file (10 MiB by default) through `openSync`/`readSync` when the given fs has them, so `read_file` on a multi-GiB log returns a capped view instead of loading or failing on the whole file; an fs without them falls back to `readFileSync`.
 - File reads are de-duplicated per session: a second `read_file` of an unchanged file returns a short "unchanged" note, so tests that read twice must read different files.
 
 ## Reply shapes

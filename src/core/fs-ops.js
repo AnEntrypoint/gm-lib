@@ -5,6 +5,7 @@ export const WORKSPACE = '/workspace';
 const SNAPSHOT_BYTES = 10 * 1024 * 1024;
 const MAX_FILE_BYTES = 16 * 1024 * 1024;
 const CANDIDATE_CAP = 100000;
+const READ_CHUNK_BYTES = 1024 * 1024;
 
 const strict = new TextDecoder('utf-8', { fatal: true });
 const lenient = new TextDecoder('utf-8', { fatal: false });
@@ -29,13 +30,37 @@ export const createFsOps = (fs, { root = WORKSPACE, path: pathApi = posix } = {}
     const data = readFileSync(target);
     return data instanceof Uint8Array ? data : encoder.encode(String(data));
   };
+  const headOf = (target, limit) => {
+    if (typeof fs.openSync !== 'function' || typeof fs.readSync !== 'function' || typeof fs.closeSync !== 'function') return bytesOf(target);
+    const fd = fs.openSync(target, 'r');
+    try {
+      const chunks = [];
+      let total = 0;
+      while (total < limit) {
+        const chunk = new Uint8Array(Math.min(READ_CHUNK_BYTES, limit - total));
+        const read = fs.readSync(fd, chunk, 0, chunk.length, null);
+        if (read === 0) break;
+        chunks.push(chunk.subarray(0, read));
+        total += read;
+      }
+      const out = new Uint8Array(total);
+      let at = 0;
+      for (const chunk of chunks) {
+        out.set(chunk, at);
+        at += chunk.length;
+      }
+      return out;
+    } finally {
+      fs.closeSync(fd);
+    }
+  };
 
   const readOp = (target, { maxBytes = SNAPSHOT_BYTES } = {}) => {
     const info = statSync(target, { throwIfNoEntry: false });
     if (!info) throw missing(target);
     if (info.isDirectory()) throw new Error(`EISDIR: ${target} is a directory`);
     if (info.size > MAX_FILE_BYTES && maxBytes > SNAPSHOT_BYTES) throw new Error(`E2BIG: ${target} is ${info.size} bytes, larger than the 16 MiB limit`);
-    const bytes = bytesOf(target);
+    const bytes = headOf(target, maxBytes + 1);
     const capped = bytes.length > maxBytes;
     const slice = capped ? bytes.subarray(0, maxBytes) : bytes;
     let text = '';

@@ -2,8 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import * as nodeFs from 'node:fs';
+import * as nodePath from 'node:path';
 import { join } from 'node:path';
 import { createGmEngine, createGmSession, defineTool, onGmStatus } from '../src/index.js';
+import { createFsOps } from '../src/library.js';
 import { createNodeHost } from '../src/node/index.js';
 import { fakeSettings, scriptedProvider, toolMessages } from '../src/testing/fake-provider.js';
 
@@ -85,4 +88,18 @@ test('the unchanged-read note is kept per conversation, so a subagent reading wh
   assert.match(await read.execute({ path: 'note.txt' }, { sessionId: 'parent', step: 1 }), /alpha/);
   assert.match(await read.execute({ path: 'note.txt' }, { sessionId: 'parent', step: 2 }), /unchanged since your last read/);
   assert.match(await read.execute({ path: 'note.txt' }, { sessionId: 'child', step: 1 }), /alpha/);
+});
+
+test('a capped read takes only the head of a large file from disk, never the whole file', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gm-lib-head-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'big.log'), 'a'.repeat(10 * 1024 * 1024 + 5));
+  writeFileSync(join(dir, 'small.txt'), 'hello\n');
+  const fsOp = createFsOps({ ...nodeFs, readFileSync: (path) => { throw new Error(`whole-file read of ${path}`); } }, { root: dir, path: nodePath });
+  const big = fsOp({ op: 'read', path: 'big.log' });
+  assert.equal(big.capped, true);
+  assert.equal(big.size, 10 * 1024 * 1024 + 5);
+  assert.equal(big.text.length, 10 * 1024 * 1024);
+  assert.deepEqual({ ...fsOp({ op: 'read', path: 'small.txt' }), mtimeMs: 0, path: '' }, { path: '', text: 'hello\n', size: 6, mtimeMs: 0, binary: false, capped: false });
+  assert.deepEqual([fsOp({ op: 'read', path: 'small.txt', maxBytes: 3 })].map(({ text, capped }) => [text, capped]), [['hel', true]]);
 });
