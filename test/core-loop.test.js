@@ -250,3 +250,13 @@ test('when the afterTools hook throws, the turn fails with every tool result alr
   await next.result;
   assert.deepEqual(toolMessages(provider.requests[1].body), [{ role: 'tool', tool_call_id: 'call_0_0', content: 'echo:hi' }]);
 });
+
+test('text the afterTools hook adds to a result made of content blocks becomes one more text block', async () => {
+  const provider = scriptedProvider([{ tools: [{ name: 'shot', args: { word: 'x' } }] }, { text: 'seen' }]);
+  const shot = defineTool('shot', 'take a picture', { word: { type: 'string' } }, ['word'], async () => ({ type: 'gm.tool-content', blocks: [{ type: 'text', text: 'caption' }, { type: 'image', mediaType: 'image/png', data: 'AAAA' }] }), { idempotent: true });
+  const engine = createGmEngine({ model: 'fake/model', provider: { name: 'fake', baseUrl: 'https://fake.invalid/v1' }, apiKey: 'k', tools: [shot], fetch: provider.fetch, afterTools: async () => 'scoped rule' });
+  const turn = engine.prompt('look');
+  for await (const event of turn) void event;
+  await turn.result;
+  assert.deepEqual(toolMessages(provider.requests[1].body)[0].content, [{ type: 'text', text: 'caption' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }, { type: 'text', text: 'scoped rule' }]);
+});

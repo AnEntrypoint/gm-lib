@@ -177,7 +177,10 @@ export const createGmEngine = (options = {}) => {
         try {
           extra = typeof options.afterTools === 'function' ? await options.afterTools(reply.toolCalls, results) : '';
         } finally {
-          if (extra) results.at(-1).content = `${results.at(-1).content}\n\n${extra}`;
+          if (extra) {
+            const last = results.at(-1);
+            last.content = Array.isArray(last.content) ? [...last.content, { type: 'text', text: extra }] : `${last.content}\n\n${extra}`;
+          }
           for (const outcome of results) messages.push({ role: 'tool', id: outcome.id, name: outcome.name, content: outcome.content, isError: outcome.isError });
         }
         if (cancelled()) {
