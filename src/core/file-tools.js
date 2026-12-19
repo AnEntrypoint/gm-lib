@@ -225,6 +225,7 @@ const readTool = (host, op, tracker) => ({
     column_offset: { type: 'integer', description: 'Zero-based byte offset within the first line of a forward read, excluding the line number. A cut line names the value that continues it.' },
     n_lines: { type: 'integer', description: 'Number of lines to read. Same as line_count.' },
     max_chars: { type: 'integer', description: 'Maximum characters in the returned text, including line numbers. Capped at the default limit.' },
+    force: { type: 'boolean', description: 'Read the file again even when it is unchanged since your last read of the same range. Defaults to false.' },
   }, ['path']),
   idempotent: true,
   execute: async (input, context) => {
@@ -416,6 +417,7 @@ const globTool = (host, op) => ({
     pattern: { type: 'string', description: 'Such as **/*.py or docs/*.md.' },
     path: { type: 'string', description: 'Directory to search. Defaults to the workspace.' },
     mode: { type: 'string', enum: ['matches', 'count'] },
+    kind: { type: 'string', enum: ['file', 'dir', 'any'], description: 'file matches files only, dir directories only, any both. By default files, plus the directories a one-level pattern such as * matches.' },
     head_limit: { type: 'integer', description: 'Maximum paths to return after offset. Defaults to 100. Pass 0 to remove the limit.' },
     offset: { type: 'integer', description: 'Matching paths to skip, for paging. Defaults to 0.' },
     include_ignored: { type: 'boolean', description: 'Also match files excluded by .gitignore, hidden folders, and the default skipped folders such as node_modules and build. Defaults to false.' },
