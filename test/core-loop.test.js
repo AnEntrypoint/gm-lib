@@ -98,6 +98,17 @@ test('rewind restores the files a turn changed and drops the turn', async (t) =>
   assert.equal(session.messageCount(), 0);
 });
 
+test('rewind restores a file written under two spellings of its path to its content before the turn', async (t) => {
+  const steps = [{ tools: [{ name: 'write_file', args: { path: 'a.txt', content: 'first\n' } }] }, { tools: [{ name: 'edit_file', args: { path: './a.txt', old_string: 'first', new_string: 'second' } }] }, { text: 'done' }];
+  const { session, root } = await sessionFor(t, steps);
+  writeFileSync(join(root, 'a.txt'), 'original\n');
+  await session.prompt('rewrite a.txt twice');
+  assert.equal(readFileSync(join(root, 'a.txt'), 'utf8'), 'second\n');
+  const { files } = await session.rewind(1);
+  assert.deepEqual(files, ['a.txt']);
+  assert.equal(readFileSync(join(root, 'a.txt'), 'utf8'), 'original\n');
+});
+
 test('a session is saved under the host session directory and resumes as latest', async (t) => {
   const { session, root, home, host } = await sessionFor(t, [{ text: 'first answer' }]);
   await session.prompt('remember this');
@@ -222,4 +233,56 @@ test('plan mode under the default surface offers run_code with only the read ver
   assert.deepEqual(provider.requests[0].body.tools.map((tool) => tool.function.name), ['run_code']);
   assert.match(toolMessages(provider.requests[1].body)[0].content, /write_file is not defined/);
   assert.equal(existsSync(join(root, 'x.txt')), false);
+});
+
+test('a turn that fails to start leaves the session free, so a scheduled prompt still runs and undo gains no step', async (t) => {
+  const { session, provider } = await sessionFor(t, () => ({ text: 'scheduled answer' }));
+  await assert.rejects(session.prompt('   '), /prompt must not be empty/);
+  assert.equal(session.undo.depth, 0);
+  await session.schedule.add({ event: { type: 'ping' }, prompt: 'scheduled work' });
+  await session.schedule.emit({ type: 'ping', value: 'now' });
+  await session.eventsIdle();
+  assert.equal(provider.requests.length, 1);
+  assert.match(provider.requests[0].body.messages.at(-1).content, /scheduled work/);
+  assert.equal(session.undo.depth, 1);
+});
+
+test('cancelling a turn stops waiting for a run_code body that is still awaiting', async (t) => {
+  const { session } = await sessionFor(t, [{ tools: [{ name: 'run_code', args: { body: 'await new Promise((resolve) => setTimeout(resolve, 6000)); return 1;' } }] }, { text: 'never' }], { session: { surface: 'code' } });
+  let cancelledAt = 0;
+  await assert.rejects(async () => {
+    for await (const event of session.stream('wait for it')) {
+      if (event.type === 'tool_start' && !cancelledAt) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        cancelledAt = performance.now();
+        session.abort();
+      }
+    }
+  }, /cancelled/);
+  assert.ok(performance.now() - cancelledAt < 3000, `the turn settled ${Math.round(performance.now() - cancelledAt)} ms after the cancel`);
+});
+
+test('when the afterTools hook throws, the turn fails with every tool result already logged, so the next request is valid', async () => {
+  const provider = scriptedProvider([{ tools: [{ name: 'echo', args: { word: 'hi' } }] }, { text: 'next turn' }]);
+  const echo = defineTool('echo', 'echo a word', { word: { type: 'string' } }, ['word'], async ({ word }) => `echo:${word}`, { idempotent: true });
+  const engine = createGmEngine({ model: 'fake/model', provider: { name: 'fake', baseUrl: 'https://fake.invalid/v1' }, apiKey: 'k', tools: [echo], fetch: provider.fetch, afterTools: async () => { throw new Error('hook failed'); } });
+  const turn = engine.prompt('say hi');
+  await assert.rejects(async () => { for await (const event of turn) void event; }, /hook failed/);
+  await assert.rejects(turn.result, /hook failed/);
+  assert.deepEqual(engine.messages.map((entry) => entry.role), ['user', 'assistant', 'tool']);
+  assert.equal(engine.messages.at(-1).content, 'echo:hi');
+  const next = engine.prompt('again');
+  for await (const event of next) void event;
+  await next.result;
+  assert.deepEqual(toolMessages(provider.requests[1].body), [{ role: 'tool', tool_call_id: 'call_0_0', content: 'echo:hi' }]);
+});
+
+test('text the afterTools hook adds to a result made of content blocks becomes one more text block', async () => {
+  const provider = scriptedProvider([{ tools: [{ name: 'shot', args: { word: 'x' } }] }, { text: 'seen' }]);
+  const shot = defineTool('shot', 'take a picture', { word: { type: 'string' } }, ['word'], async () => ({ type: 'gm.tool-content', blocks: [{ type: 'text', text: 'caption' }, { type: 'image', mediaType: 'image/png', data: 'AAAA' }] }), { idempotent: true });
+  const engine = createGmEngine({ model: 'fake/model', provider: { name: 'fake', baseUrl: 'https://fake.invalid/v1' }, apiKey: 'k', tools: [shot], fetch: provider.fetch, afterTools: async () => 'scoped rule' });
+  const turn = engine.prompt('look');
+  for await (const event of turn) void event;
+  await turn.result;
+  assert.deepEqual(toolMessages(provider.requests[1].body)[0].content, [{ type: 'text', text: 'caption' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }, { type: 'text', text: 'scoped rule' }]);
 });

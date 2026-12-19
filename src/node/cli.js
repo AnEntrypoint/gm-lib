@@ -52,7 +52,7 @@ export const parseArgs = (argv) => {
       if (inline === undefined) at += 1;
       if (name === '-p' || name === '--print') {
         options.print = true;
-        if (value !== undefined && !value.startsWith('-')) options.words.push(value);
+        if (value !== undefined && (inline !== undefined || !value.startsWith('-'))) options.words.push(value);
         else if (value !== undefined) at -= 1;
         continue;
       }

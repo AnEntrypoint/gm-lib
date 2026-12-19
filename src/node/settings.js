@@ -10,7 +10,7 @@ export const parseEnvFile = (text) => {
     const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/.exec(line);
     if (!match) continue;
     const raw = match[2];
-    const quoted = /^(['"])(.*)\1$/.exec(raw);
+    const quoted = /^(['"])(.*?)\1(?:\s+#.*)?$/.exec(raw);
     out[match[1]] = quoted ? quoted[2] : raw.replace(/\s+#.*$/, '');
   }
   return out;

@@ -79,6 +79,7 @@ export const createNodeBash = ({ root, shell = 'bash', env = process.env, scrubE
       return { output: boundedText(handle.collected.stdout.finalize()) + String(error?.message ?? error), exitCode: 127 };
     } finally {
       running.delete(handle);
+      if (!handle.alive()) spawned.delete(handle.pid);
     }
   };
   const cancelBash = () => {

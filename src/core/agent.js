@@ -13,6 +13,7 @@ import { createInstructionContext } from './instructions.js';
 import { createSessionStore, isTurnStart, validateSessionId } from './session.js';
 import { createPermissions } from './permissions.js';
 import { createUndo } from './undo.js';
+import { absolutePath } from './file-tools.js';
 import { messagesToMarkdown } from './export.js';
 import { publishGmStatus } from './status.js';
 
@@ -54,7 +55,7 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
   if (sessionId !== null) validateSessionId(sessionId);
   if (sessionId !== null && record !== null) throw new Error(`session ${sessionId} already exists; resume it instead`);
   const permissions = createPermissions({ ask: interactive ? host?.ask : undefined, mode: permissionMode });
-  const undo = createUndo((payload) => host.fsOp(payload));
+  const undo = createUndo((payload) => host.fsOp(payload), { resolve: (path) => absolutePath(path, workspace) });
   const toolHost = interactive ? host : { ...host, ask: undefined };
   const hostExtras = typeof host?.extraTools === 'function' ? host.extraTools(toolHost) : host?.extraTools ?? [];
   let run = null;
@@ -66,16 +67,15 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
   let plan = false;
   let title = record?.title;
   const usage = { turns: 0, inputTokens: 0, outputTokens: 0, lastInputTokens: 0 };
-  const deliver = (text) => {
-    if (active) active.steer(text);
-    else session.prompt(text).catch(() => {});
-  };
   let starting = false;
   const pendingSteers = [];
   const wake = (text) => {
     if (active) return Promise.resolve(active.steer(text));
     if (starting) return Promise.resolve(pendingSteers.push(text));
     return session.prompt(text);
+  };
+  const deliver = (text) => {
+    wake(text).catch(() => {});
   };
   const runCodeNow = async (body) => {
     const tool = hostTools.find((candidate) => candidate.name === 'run_code');
@@ -201,18 +201,19 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
     planMode: () => plan,
     messageCount: () => engine.messages.length,
     async *stream(text) {
+      if (active || starting) throw new Error('a turn is already running; use steer()');
       starting = true;
       publishGmStatus({ state: 'running', activity: 'thinking', model: modelLabel(engine.provider) });
-      undo.begin();
-      run = createRun({ host, task: text, verification, shell: hostTools.some((tool) => tool.name === 'Bash') });
-      eventBus.touch();
-      await run.begin(schemaOf());
-      const turn = engine.prompt(text);
-      active = turn;
-      starting = false;
-      for (const queued of pendingSteers.splice(0)) turn.steer(queued);
       let failure = null;
       try {
+        run = createRun({ host, task: text, verification, shell: hostTools.some((tool) => tool.name === 'Bash') });
+        eventBus.touch();
+        await run.begin(schemaOf());
+        const turn = engine.prompt(text);
+        undo.begin();
+        active = turn;
+        starting = false;
+        for (const queued of pendingSteers.splice(0)) turn.steer(queued);
         for await (const event of turn) {
           if (event.type === 'tool_start') publishGmStatus({ activity: event.name });
           else if (event.type === 'tool_args_delta') publishGmStatus({ activity: `writing ${event.name ?? 'arguments'}` });

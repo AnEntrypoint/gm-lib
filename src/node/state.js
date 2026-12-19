@@ -32,6 +32,22 @@ const holderOf = (lock) => {
   }
 };
 
+const breakStale = (lock, holder) => {
+  const breaker = `${lock}.break`;
+  try {
+    closeSync(openSync(breaker, 'wx'));
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    return false;
+  }
+  try {
+    if (holderOf(lock) === holder) rmSync(lock, { force: true });
+  } finally {
+    rmSync(breaker, { force: true });
+  }
+  return true;
+};
+
 export const withLock = async (path, work, { pollMs = 20, timeoutMs = 10000 } = {}) => {
   const lock = `${path}.lock`;
   mkdirSync(dirname(lock), { recursive: true });
@@ -44,8 +60,8 @@ export const withLock = async (path, work, { pollMs = 20, timeoutMs = 10000 } = 
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
       const holder = holderOf(lock);
-      if (Number.isInteger(holder) && !alive(holder)) rmSync(lock, { force: true });
-      else if (Date.now() < until) await sleep(pollMs);
+      if (Number.isInteger(holder) && !alive(holder) && breakStale(lock, holder)) continue;
+      if (Date.now() < until) await sleep(pollMs);
       else if (Number.isInteger(holder)) throw new Error(`lock ${lock} is held by pid ${holder}`);
       else rmSync(lock, { force: true });
     }

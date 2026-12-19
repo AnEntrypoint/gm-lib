@@ -20,8 +20,8 @@ const isRetryableStatus = (status) => status === 429 || (status >= 500 && status
 
 const retryDelayMs = (response, attempt, retry) => {
   const raw = response.headers.get('retry-after')?.trim() ?? '';
-  if (/^\d+$/.test(raw)) return Number(raw) * 1000;
-  return backoffMs(retry, attempt);
+  const asked = /^\d+$/.test(raw) ? Number(raw) * 1000 : raw ? Date.parse(raw) - Date.now() : Number.NaN;
+  return Number.isFinite(asked) ? Math.min(Math.max(0, asked), retry.maxMs) : backoffMs(retry, attempt);
 };
 
 export const gmSettings = (value = {}) => {
@@ -98,7 +98,8 @@ const portableId = (id) => {
 const argumentsOf = (text) => {
   if (!text) return {};
   try {
-    return JSON.parse(text);
+    const parsed = JSON.parse(text);
+    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : { __invalid: text };
   } catch {
     return { __invalid: text };
   }
@@ -171,7 +172,13 @@ async function* sseEvents(body, signal) {
   signal?.addEventListener('abort', onAbort, { once: true });
   try {
     for (;;) {
-      const { value, done } = await reader.read();
+      let read;
+      try {
+        read = await reader.read();
+      } catch (error) {
+        throw Object.assign(new Error(String(error?.message ?? error)), { streamRead: true, cause: error });
+      }
+      const { value, done } = read;
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
       let at = buffer.search(/\r?\n\r?\n/);
@@ -186,6 +193,7 @@ async function* sseEvents(body, signal) {
     if (buffer.trim().startsWith('data:')) yield buffer.trim().slice(5).trimStart();
   } finally {
     signal?.removeEventListener('abort', onAbort);
+    await reader.cancel().catch(() => {});
   }
 }
 
@@ -220,6 +228,15 @@ const MALFORMED_CALL = /is not valid JSON|Unexpected token .* in JSON/i;
 
 const CALL_FINISH = new Set(['tool_calls', 'function_call', 'tool_use']);
 
+const slotOf = (partial, call) => {
+  if (Number.isInteger(call.index)) return call.index;
+  if (call.id) {
+    const known = partial.findIndex((slot) => slot?.id === call.id);
+    return known === -1 ? partial.length : known;
+  }
+  return Math.max(partial.length - 1, 0);
+};
+
 const readChat = async (events, onDelta) => {
   const out = { text: '', reasoning: '', toolCalls: [], finishReason: null, usage: {} };
   const partial = [];
@@ -249,12 +266,14 @@ const readChat = async (events, onDelta) => {
       onDelta({ type: 'text_delta', delta: delta.content });
     }
     for (const call of delta.tool_calls ?? []) {
-      const slot = partial[call.index ?? 0] ??= { id: '', name: '', arguments: '' };
+      const index = slotOf(partial, call);
+      const slot = partial[index] ??= { id: '', name: '', arguments: '' };
       if (call.id) slot.id = call.id;
-      if (call.function?.name) slot.name += call.function.name;
+      const name = call.function?.name;
+      if (name && name !== slot.name) slot.name = name.startsWith(slot.name) ? name : slot.name + name;
       if (call.function?.arguments) {
         slot.arguments += call.function.arguments;
-        onDelta({ type: 'tool_args_delta', id: slot.id || null, index: call.index ?? 0, name: slot.name, delta: call.function.arguments });
+        onDelta({ type: 'tool_args_delta', id: slot.id || null, index, name: slot.name, delta: call.function.arguments });
       }
     }
     if (choice.finish_reason) {
@@ -304,12 +323,22 @@ const readMessages = async (events, onDelta) => {
 const redact = (text, apiKey) => (apiKey ? String(text).split(apiKey).join('[key]') : String(text));
 
 const sleep = (ms, signal) => new Promise((resolve) => {
-  const timer = setTimeout(resolve, ms);
-  signal?.addEventListener('abort', () => {
-    clearTimeout(timer);
+  if (signal?.aborted) {
     resolve();
-  }, { once: true });
+    return;
+  }
+  const settle = () => {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', settle);
+    resolve();
+  };
+  const timer = setTimeout(settle, ms);
+  signal?.addEventListener('abort', settle, { once: true });
 });
+
+const throwIfAborted = (signal) => {
+  if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : Object.assign(new Error('the model request was aborted'), { name: 'AbortError' });
+};
 
 const budgets = new Map();
 const chosenByEndpoint = new Map();
@@ -335,15 +364,16 @@ export const budgetOf = (headers, now = Date.now()) => {
   return { remaining: remaining === undefined ? null : Number(remaining), resetMs };
 };
 
-const paceForBudget = async (endpoint, onEvent, signal) => {
+const paceForBudget = async (endpoint, onEvent, signal, retry) => {
   const budget = budgets.get(endpoint);
   if (!budget || !(budget.resetMs > 0)) return;
   if (budget.remaining === 0) {
     budgets.delete(endpoint);
-    onEvent({ type: 'transport.retry', attempt: 0, waitMs: budget.resetMs, error: 'the request budget is used up; waiting for it to reset', timestamp: performance.now() });
-    await sleep(budget.resetMs, signal);
+    const waitMs = Math.min(budget.resetMs, retry.maxMs);
+    onEvent({ type: 'transport.retry', attempt: 0, waitMs, error: 'the request budget is used up; waiting for it to reset', timestamp: performance.now() });
+    await sleep(waitMs, signal);
   } else if (budget.remaining > 0 && budget.remaining <= 2) {
-    const waitMs = Math.ceil(budget.resetMs / (budget.remaining + 1));
+    const waitMs = Math.min(Math.ceil(budget.resetMs / (budget.remaining + 1)), retry.maxMs);
     onEvent({ type: 'transport.retry', attempt: 0, waitMs, error: 'pacing: the request budget is nearly used up', timestamp: performance.now() });
     await sleep(waitMs, signal);
   }
@@ -400,7 +430,9 @@ const attemptModel = async ({ provider, apiKey, system, messages, tools, effort,
   let failure = null;
   const retry = retryOf(provider);
   for (let attempt = 1; attempt <= retry.attempts; attempt++) {
-    await paceForBudget(provider.endpoint, onEvent, signal);
+    throwIfAborted(signal);
+    await paceForBudget(provider.endpoint, onEvent, signal, retry);
+    throwIfAborted(signal);
     const started = performance.now();
     onEvent({ type: 'transport.start', attempt, method: 'POST', endpoint: provider.endpoint, model: provider.model, timestamp: started });
     let response;
@@ -441,7 +473,27 @@ const attemptModel = async ({ provider, apiKey, system, messages, tools, effort,
     }
     if (!response.body) throw new Error(`${provider.name} sent no response body`);
     const events = sseEvents(response.body, signal);
-    const result = provider.protocol === 'anthropic-messages' ? await readMessages(events, onDelta) : await readChat(events, onDelta);
+    let emitted = false;
+    const relay = (event) => {
+      emitted = true;
+      onDelta(event);
+    };
+    let result;
+    try {
+      result = provider.protocol === 'anthropic-messages' ? await readMessages(events, relay) : await readChat(events, relay);
+    } catch (error) {
+      if (signal?.aborted || error?.streamRead !== true) throw error;
+      failure = new Error(`${provider.name} broke the stream before the reply finished (${redact(error.message, apiKey)}); the reply received so far is incomplete`);
+      onEvent({ type: 'transport.error', attempt, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });
+      if (attempt < retry.attempts && !emitted) {
+        const waitMs = backoffMs(retry, attempt);
+        onEvent({ type: 'transport.retry', attempt, nextAttempt: attempt + 1, waitMs, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });
+        await sleep(waitMs, signal);
+        continue;
+      }
+      return { failure, retryable: true };
+    }
+    throwIfAborted(signal);
     if (result.complete !== true) {
       failure = new Error(`${provider.name} closed the stream before the reply finished (no finish_reason and no [DONE]); the reply received so far is incomplete`);
       onEvent({ type: 'transport.error', attempt, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });

@@ -48,6 +48,26 @@ test('a 503 that persists is an outage, and a 429 that persists is reported as r
   });
 });
 
+test('Retry-After is read as seconds or an HTTP date and never waits longer than maxMs', async () => {
+  const firstWait = async (header) => {
+    const controller = new AbortController();
+    let wait = null;
+    const fetch = async () => new Response('slow', { status: 429, headers: { 'retry-after': header } });
+    await callModel({ provider: provider(), apiKey: 'k-retry-after', system: '', messages: message, tools: [], fetch, signal: controller.signal, onEvent: (event) => {
+      if (event.type === 'transport.retry' && wait === null) {
+        wait = event.waitMs;
+        controller.abort();
+      }
+    } }).catch(() => {});
+    return wait;
+  };
+  assert.equal(await firstWait('86400'), quick.maxMs);
+  assert.equal(await firstWait('0'), 0);
+  const dated = await firstWait(new Date(Date.now() + 3000).toUTCString());
+  assert.ok(dated > 10 && dated <= quick.maxMs, `waited ${dated} ms`);
+  assert.equal(await firstWait('soon'), quick.baseMs);
+});
+
 test('a stream that ends with finish_reason tool_calls but carries no call is retried, then reported', async () => {
   const empty = () => new Response(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: 'I will begin', tool_calls: [] }, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] })}\n\ndata: [DONE]\n\n`, { status: 200, headers: { 'content-type': 'text/event-stream' } });
   const chat = scriptedProvider([{ tools: [{ name: 'list_projects', args: {} }] }]);
@@ -97,6 +117,42 @@ test('a stream that is cut before any finish_reason or [DONE] fails instead of p
   const result = await callModel({ provider: provider(), apiKey: 'k-cut-empty', system: '', messages: message, tools: [], fetch: flaky });
   assert.equal(result.text, 'whole answer');
   assert.equal(calls, 2);
+});
+
+test('a stream that breaks with a read error is retried before any output, and moves to the fallback after some', async () => {
+  const encoder = new TextEncoder();
+  const broken = (prefix) => {
+    let pending = prefix;
+    return new Response(new ReadableStream({
+      pull(controller) {
+        if (pending) controller.enqueue(encoder.encode(pending));
+        else controller.error(new TypeError('terminated'));
+        pending = '';
+      },
+    }), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  };
+  let calls = 0;
+  const chat = scriptedProvider(() => ({ text: 'whole answer' }));
+  const events = [];
+  const early = async (url, init) => {
+    calls += 1;
+    return calls === 1 ? broken('') : chat.fetch(url, init);
+  };
+  const result = await callModel({ provider: provider(), apiKey: 'k-broken-early', system: '', messages: message, tools: [], fetch: early, onEvent: (event) => events.push(event) });
+  assert.equal(result.text, 'whole answer');
+  assert.equal(calls, 2);
+  assert.match(events.find((event) => event.type === 'transport.retry').error, /broke the stream before the reply finished \(terminated\)/);
+  const partial = `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: 'half' }, finish_reason: null }] })}\n\n`;
+  const models = [];
+  const late = async (url, init) => {
+    const model = JSON.parse(init.body).model;
+    models.push(model);
+    return model === 'vendor/one' ? broken(partial) : chat.fetch(url, init);
+  };
+  const fallback = await callModel({ provider: resolveProvider(fakeSettings({ baseUrl: 'https://fake.invalid/v1', retry: quick, model: 'vendor/one', fallbacks: ['vendor/two'] })), apiKey: 'k-broken-late', system: '', messages: message, tools: [], fetch: late });
+  assert.equal(fallback.text, 'whole answer');
+  assert.deepEqual(models, ['vendor/one', 'vendor/two']);
+  await assert.rejects(callModel({ provider: provider(), apiKey: 'k-broken-late', system: '', messages: message, tools: [], fetch: async () => broken(partial) }), /broke the stream before the reply finished \(terminated\)/);
 });
 
 test('a tool with no parameters is offered to chat providers with one required reason, and the reason is removed before the call reaches the tool', async () => {

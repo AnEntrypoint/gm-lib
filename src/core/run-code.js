@@ -204,7 +204,7 @@ export const createRunCodeTool = (host, siblings, { hostVerbs = HOST_VERBS.map((
       const dispatch = async (name, args) => {
         if (name === 'verbs') return verbs(args);
         if (name === 'verify_claim') return verifyViaAgents(args ?? {}, dispatch);
-      const target = ALIASES[name] ?? name;
+        const target = ALIASES[name] ?? name;
         const tool = tools.get(target);
         if (tool) {
           calls += 1;
@@ -215,14 +215,16 @@ export const createRunCodeTool = (host, siblings, { hostVerbs = HOST_VERBS.map((
         if (allowed.has(target)) {
           calls += 1;
           const value = await impl[target](args ?? {});
-          run()?.observe(target, args ?? {}, '', false);
+          run()?.observe(target, args ?? {}, '', value?.ok === false);
           return value;
         }
         throw new Error(`unknown verb: ${name}`);
       };
       const known = [...names(), ...Object.keys(ALIASES).filter((alias) => tools.has(ALIASES[alias])), 'verbs'];
       const controller = new AbortController();
+      const turnSignal = context?.signal;
       let timer;
+      let onCancel = null;
       let outcome;
       try {
         const runner = host.runCode ? (payload, call) => host.runCode(payload, call, controller.signal) : inlineRunner;
@@ -235,11 +237,20 @@ export const createRunCodeTool = (host, siblings, { hostVerbs = HOST_VERBS.map((
               resolve({ ok: false, error: `the body passed its JavaScript deadline of ${deadline} ms`, console: '', console_dropped: 0 });
             }, Math.min(deadline, 2147483647));
           })]),
+          ...(turnSignal ? [new Promise((resolve) => {
+            onCancel = () => {
+              controller.abort();
+              resolve({ ok: false, error: 'the body was stopped because its turn was cancelled', console: '', console_dropped: 0 });
+            };
+            if (turnSignal.aborted) onCancel();
+            else turnSignal.addEventListener('abort', onCancel, { once: true });
+          })] : []),
         ]);
       } catch (error) {
         outcome = { ok: false, error: String(error?.message ?? error), console: '', console_dropped: 0 };
       } finally {
         clearTimeout(timer);
+        if (onCancel) turnSignal.removeEventListener('abort', onCancel);
       }
       remaining = () => 0;
       consecutiveSingle = calls === 1 ? consecutiveSingle + 1 : 0;

@@ -18,6 +18,8 @@ const USAGE_GUIDANCE = 'The command exited with a usage error (missing or invali
 const PARSE_GUIDANCE = 'The shell could not parse this command (unmatched quote or syntax error), so nothing executed. Rewrite the command with corrected quoting or escaping and submit the full corrected command instead of rerunning the same text.';
 const TIMEOUT_GUIDANCE = 'Rerun with a larger timeout, or without one: a command runs until it finishes when no timeout is given.';
 
+const shellQuoted = (text) => `'${text.replace(/'/g, "'\\''")}'`;
+
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const byteLength = (text) => encoder.encode(text).length;
@@ -96,7 +98,7 @@ export const createBashTool = (host) => ({
   execute: async (input, context) => {
     const args = decodeBash(input, host.bashBackgroundRefusal ?? BACKGROUND_REFUSAL);
     if (typeof host.bash !== 'function') throw new Error(UNAVAILABLE('Bash'));
-    const command = (typeof args.cwd === 'string' && args.cwd !== '' ? `cd ${JSON.stringify(args.cwd)} && ` : '') + args.command;
+    const command = (typeof args.cwd === 'string' && args.cwd !== '' ? `cd -- ${shellQuoted(args.cwd)} && ` : '') + args.command;
     const seconds = args.timeout ?? null;
     const started = performance.now();
     const record = (outcome, exitCode) => {

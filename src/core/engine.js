@@ -173,9 +173,16 @@ export const createGmEngine = (options = {}) => {
           continue;
         }
         const results = await executeCalls(reply.toolCalls, { turn, signal: abort.signal, context: turn.context, step: modelSteps });
-        const extra = typeof options.afterTools === 'function' ? await options.afterTools(reply.toolCalls, results) : '';
-        if (extra) results.at(-1).content = `${results.at(-1).content}\n\n${extra}`;
-        for (const outcome of results) messages.push({ role: 'tool', id: outcome.id, name: outcome.name, content: outcome.content, isError: outcome.isError });
+        let extra = '';
+        try {
+          extra = typeof options.afterTools === 'function' ? await options.afterTools(reply.toolCalls, results) : '';
+        } finally {
+          if (extra) {
+            const last = results.at(-1);
+            last.content = Array.isArray(last.content) ? [...last.content, { type: 'text', text: extra }] : `${last.content}\n\n${extra}`;
+          }
+          for (const outcome of results) messages.push({ role: 'tool', id: outcome.id, name: outcome.name, content: outcome.content, isError: outcome.isError });
+        }
         if (cancelled()) {
           stopReason = 'cancelled';
           break;
