@@ -48,6 +48,26 @@ test('a 503 that persists is an outage, and a 429 that persists is reported as r
   });
 });
 
+test('Retry-After is read as seconds or an HTTP date and never waits longer than maxMs', async () => {
+  const firstWait = async (header) => {
+    const controller = new AbortController();
+    let wait = null;
+    const fetch = async () => new Response('slow', { status: 429, headers: { 'retry-after': header } });
+    await callModel({ provider: provider(), apiKey: 'k-retry-after', system: '', messages: message, tools: [], fetch, signal: controller.signal, onEvent: (event) => {
+      if (event.type === 'transport.retry' && wait === null) {
+        wait = event.waitMs;
+        controller.abort();
+      }
+    } }).catch(() => {});
+    return wait;
+  };
+  assert.equal(await firstWait('86400'), quick.maxMs);
+  assert.equal(await firstWait('0'), 0);
+  const dated = await firstWait(new Date(Date.now() + 3000).toUTCString());
+  assert.ok(dated > 10 && dated <= quick.maxMs, `waited ${dated} ms`);
+  assert.equal(await firstWait('soon'), quick.baseMs);
+});
+
 test('a stream that ends with finish_reason tool_calls but carries no call is retried, then reported', async () => {
   const empty = () => new Response(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: 'I will begin', tool_calls: [] }, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] })}\n\ndata: [DONE]\n\n`, { status: 200, headers: { 'content-type': 'text/event-stream' } });
   const chat = scriptedProvider([{ tools: [{ name: 'list_projects', args: {} }] }]);

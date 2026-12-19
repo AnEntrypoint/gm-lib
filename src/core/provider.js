@@ -20,8 +20,8 @@ const isRetryableStatus = (status) => status === 429 || (status >= 500 && status
 
 const retryDelayMs = (response, attempt, retry) => {
   const raw = response.headers.get('retry-after')?.trim() ?? '';
-  if (/^\d+$/.test(raw)) return Number(raw) * 1000;
-  return backoffMs(retry, attempt);
+  const asked = /^\d+$/.test(raw) ? Number(raw) * 1000 : raw ? Date.parse(raw) - Date.now() : Number.NaN;
+  return Number.isFinite(asked) ? Math.min(Math.max(0, asked), retry.maxMs) : backoffMs(retry, attempt);
 };
 
 export const gmSettings = (value = {}) => {
@@ -347,15 +347,16 @@ export const budgetOf = (headers, now = Date.now()) => {
   return { remaining: remaining === undefined ? null : Number(remaining), resetMs };
 };
 
-const paceForBudget = async (endpoint, onEvent, signal) => {
+const paceForBudget = async (endpoint, onEvent, signal, retry) => {
   const budget = budgets.get(endpoint);
   if (!budget || !(budget.resetMs > 0)) return;
   if (budget.remaining === 0) {
     budgets.delete(endpoint);
-    onEvent({ type: 'transport.retry', attempt: 0, waitMs: budget.resetMs, error: 'the request budget is used up; waiting for it to reset', timestamp: performance.now() });
-    await sleep(budget.resetMs, signal);
+    const waitMs = Math.min(budget.resetMs, retry.maxMs);
+    onEvent({ type: 'transport.retry', attempt: 0, waitMs, error: 'the request budget is used up; waiting for it to reset', timestamp: performance.now() });
+    await sleep(waitMs, signal);
   } else if (budget.remaining > 0 && budget.remaining <= 2) {
-    const waitMs = Math.ceil(budget.resetMs / (budget.remaining + 1));
+    const waitMs = Math.min(Math.ceil(budget.resetMs / (budget.remaining + 1)), retry.maxMs);
     onEvent({ type: 'transport.retry', attempt: 0, waitMs, error: 'pacing: the request budget is nearly used up', timestamp: performance.now() });
     await sleep(waitMs, signal);
   }
@@ -413,7 +414,7 @@ const attemptModel = async ({ provider, apiKey, system, messages, tools, effort,
   const retry = retryOf(provider);
   for (let attempt = 1; attempt <= retry.attempts; attempt++) {
     throwIfAborted(signal);
-    await paceForBudget(provider.endpoint, onEvent, signal);
+    await paceForBudget(provider.endpoint, onEvent, signal, retry);
     throwIfAborted(signal);
     const started = performance.now();
     onEvent({ type: 'transport.start', attempt, method: 'POST', endpoint: provider.endpoint, model: provider.model, timestamp: started });
