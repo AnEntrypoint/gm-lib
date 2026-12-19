@@ -186,6 +186,7 @@ async function* sseEvents(body, signal) {
     if (buffer.trim().startsWith('data:')) yield buffer.trim().slice(5).trimStart();
   } finally {
     signal?.removeEventListener('abort', onAbort);
+    await reader.cancel().catch(() => {});
   }
 }
 
