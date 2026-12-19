@@ -13,6 +13,7 @@ import { createInstructionContext } from './instructions.js';
 import { createSessionStore, isTurnStart, validateSessionId } from './session.js';
 import { createPermissions } from './permissions.js';
 import { createUndo } from './undo.js';
+import { absolutePath } from './file-tools.js';
 import { messagesToMarkdown } from './export.js';
 import { publishGmStatus } from './status.js';
 
@@ -54,7 +55,7 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
   if (sessionId !== null) validateSessionId(sessionId);
   if (sessionId !== null && record !== null) throw new Error(`session ${sessionId} already exists; resume it instead`);
   const permissions = createPermissions({ ask: interactive ? host?.ask : undefined, mode: permissionMode });
-  const undo = createUndo((payload) => host.fsOp(payload));
+  const undo = createUndo((payload) => host.fsOp(payload), { resolve: (path) => absolutePath(path, workspace) });
   const toolHost = interactive ? host : { ...host, ask: undefined };
   const hostExtras = typeof host?.extraTools === 'function' ? host.extraTools(toolHost) : host?.extraTools ?? [];
   let run = null;

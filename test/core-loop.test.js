@@ -98,6 +98,17 @@ test('rewind restores the files a turn changed and drops the turn', async (t) =>
   assert.equal(session.messageCount(), 0);
 });
 
+test('rewind restores a file written under two spellings of its path to its content before the turn', async (t) => {
+  const steps = [{ tools: [{ name: 'write_file', args: { path: 'a.txt', content: 'first\n' } }] }, { tools: [{ name: 'edit_file', args: { path: './a.txt', old_string: 'first', new_string: 'second' } }] }, { text: 'done' }];
+  const { session, root } = await sessionFor(t, steps);
+  writeFileSync(join(root, 'a.txt'), 'original\n');
+  await session.prompt('rewrite a.txt twice');
+  assert.equal(readFileSync(join(root, 'a.txt'), 'utf8'), 'second\n');
+  const { files } = await session.rewind(1);
+  assert.deepEqual(files, ['a.txt']);
+  assert.equal(readFileSync(join(root, 'a.txt'), 'utf8'), 'original\n');
+});
+
 test('a session is saved under the host session directory and resumes as latest', async (t) => {
   const { session, root, home, host } = await sessionFor(t, [{ text: 'first answer' }]);
   await session.prompt('remember this');
