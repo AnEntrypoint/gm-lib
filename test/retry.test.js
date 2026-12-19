@@ -119,6 +119,42 @@ test('a stream that is cut before any finish_reason or [DONE] fails instead of p
   assert.equal(calls, 2);
 });
 
+test('a stream that breaks with a read error is retried before any output, and moves to the fallback after some', async () => {
+  const encoder = new TextEncoder();
+  const broken = (prefix) => {
+    let pending = prefix;
+    return new Response(new ReadableStream({
+      pull(controller) {
+        if (pending) controller.enqueue(encoder.encode(pending));
+        else controller.error(new TypeError('terminated'));
+        pending = '';
+      },
+    }), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  };
+  let calls = 0;
+  const chat = scriptedProvider(() => ({ text: 'whole answer' }));
+  const events = [];
+  const early = async (url, init) => {
+    calls += 1;
+    return calls === 1 ? broken('') : chat.fetch(url, init);
+  };
+  const result = await callModel({ provider: provider(), apiKey: 'k-broken-early', system: '', messages: message, tools: [], fetch: early, onEvent: (event) => events.push(event) });
+  assert.equal(result.text, 'whole answer');
+  assert.equal(calls, 2);
+  assert.match(events.find((event) => event.type === 'transport.retry').error, /broke the stream before the reply finished \(terminated\)/);
+  const partial = `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: 'half' }, finish_reason: null }] })}\n\n`;
+  const models = [];
+  const late = async (url, init) => {
+    const model = JSON.parse(init.body).model;
+    models.push(model);
+    return model === 'vendor/one' ? broken(partial) : chat.fetch(url, init);
+  };
+  const fallback = await callModel({ provider: resolveProvider(fakeSettings({ baseUrl: 'https://fake.invalid/v1', retry: quick, model: 'vendor/one', fallbacks: ['vendor/two'] })), apiKey: 'k-broken-late', system: '', messages: message, tools: [], fetch: late });
+  assert.equal(fallback.text, 'whole answer');
+  assert.deepEqual(models, ['vendor/one', 'vendor/two']);
+  await assert.rejects(callModel({ provider: provider(), apiKey: 'k-broken-late', system: '', messages: message, tools: [], fetch: async () => broken(partial) }), /broke the stream before the reply finished \(terminated\)/);
+});
+
 test('a tool with no parameters is offered to chat providers with one required reason, and the reason is removed before the call reaches the tool', async () => {
   const bare = { name: 'list_projects', description: 'list', inputSchema: { type: 'object', properties: {} } };
   const sent = [];

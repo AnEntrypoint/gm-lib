@@ -172,7 +172,13 @@ async function* sseEvents(body, signal) {
   signal?.addEventListener('abort', onAbort, { once: true });
   try {
     for (;;) {
-      const { value, done } = await reader.read();
+      let read;
+      try {
+        read = await reader.read();
+      } catch (error) {
+        throw Object.assign(new Error(String(error?.message ?? error)), { streamRead: true, cause: error });
+      }
+      const { value, done } = read;
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
       let at = buffer.search(/\r?\n\r?\n/);
@@ -456,7 +462,26 @@ const attemptModel = async ({ provider, apiKey, system, messages, tools, effort,
     }
     if (!response.body) throw new Error(`${provider.name} sent no response body`);
     const events = sseEvents(response.body, signal);
-    const result = provider.protocol === 'anthropic-messages' ? await readMessages(events, onDelta) : await readChat(events, onDelta);
+    let emitted = false;
+    const relay = (event) => {
+      emitted = true;
+      onDelta(event);
+    };
+    let result;
+    try {
+      result = provider.protocol === 'anthropic-messages' ? await readMessages(events, relay) : await readChat(events, relay);
+    } catch (error) {
+      if (signal?.aborted || error?.streamRead !== true) throw error;
+      failure = new Error(`${provider.name} broke the stream before the reply finished (${redact(error.message, apiKey)}); the reply received so far is incomplete`);
+      onEvent({ type: 'transport.error', attempt, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });
+      if (attempt < retry.attempts && !emitted) {
+        const waitMs = backoffMs(retry, attempt);
+        onEvent({ type: 'transport.retry', attempt, nextAttempt: attempt + 1, waitMs, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });
+        await sleep(waitMs, signal);
+        continue;
+      }
+      return { failure, retryable: true };
+    }
     throwIfAborted(signal);
     if (result.complete !== true) {
       failure = new Error(`${provider.name} closed the stream before the reply finished (no finish_reason and no [DONE]); the reply received so far is incomplete`);
