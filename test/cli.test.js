@@ -70,6 +70,8 @@ test('arguments and .env files parse', () => {
   assert.deepEqual(parseArgs(['-p', 'hello world', '-c']), { words: ['hello world'], print: true, continue: true });
   assert.deepEqual(parseArgs(['--model=x/y', 'fix', 'it']), { words: ['fix', 'it'], model: 'x/y' });
   assert.deepEqual(parseEnvFile('A=1\nexport B="two"\n# c\nC=3 # note\n'), { A: '1', B: 'two', C: '3' });
+  assert.deepEqual(parseEnvFile('D="four" # note\nE=\'five six\'  # note\nF="a # b"\n'), { D: 'four', E: 'five six', F: 'a # b' });
+  assert.deepEqual(parseArgs(['--print=-x']), { words: ['-x'], print: true });
   const settings = loadNodeSettings({ env: { OPENROUTER_API_KEY: 'k', GM_FALLBACK_MODELS: 'a/b, c/d' } });
   assert.deepEqual(gmSettings(settings), settings);
   assert.deepEqual([settings.providerName, settings.model, settings.baseUrl, settings.fallbacks], ['openrouter', 'auto', 'https://openrouter.ai/api/v1', ['a/b', 'c/d']]);
