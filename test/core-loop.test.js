@@ -235,3 +235,18 @@ test('a turn that fails to start leaves the session free, so a scheduled prompt 
   assert.match(provider.requests[0].body.messages.at(-1).content, /scheduled work/);
   assert.equal(session.undo.depth, 1);
 });
+
+test('when the afterTools hook throws, the turn fails with every tool result already logged, so the next request is valid', async () => {
+  const provider = scriptedProvider([{ tools: [{ name: 'echo', args: { word: 'hi' } }] }, { text: 'next turn' }]);
+  const echo = defineTool('echo', 'echo a word', { word: { type: 'string' } }, ['word'], async ({ word }) => `echo:${word}`, { idempotent: true });
+  const engine = createGmEngine({ model: 'fake/model', provider: { name: 'fake', baseUrl: 'https://fake.invalid/v1' }, apiKey: 'k', tools: [echo], fetch: provider.fetch, afterTools: async () => { throw new Error('hook failed'); } });
+  const turn = engine.prompt('say hi');
+  await assert.rejects(async () => { for await (const event of turn) void event; }, /hook failed/);
+  await assert.rejects(turn.result, /hook failed/);
+  assert.deepEqual(engine.messages.map((entry) => entry.role), ['user', 'assistant', 'tool']);
+  assert.equal(engine.messages.at(-1).content, 'echo:hi');
+  const next = engine.prompt('again');
+  for await (const event of next) void event;
+  await next.result;
+  assert.deepEqual(toolMessages(provider.requests[1].body), [{ role: 'tool', tool_call_id: 'call_0_0', content: 'echo:hi' }]);
+});
