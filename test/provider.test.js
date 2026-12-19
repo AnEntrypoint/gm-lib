@@ -18,6 +18,24 @@ test('tool arguments stream as one event per chunk, and the chunks join to the f
   assert.equal(deltas.map((event) => event.delta).join(''), '{"word":"hi"}');
 });
 
+test('tool calls without an index stay separate by id, and a name repeated in later chunks is not doubled', async () => {
+  const chunk = (delta, finish = null) => `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+  const reply = (parts) => async () => new Response(`${parts.join('')}${chunk({}, 'tool_calls')}data: [DONE]\n\n`, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  const provider = resolveProvider(fakeSettings({ baseUrl: 'https://fake.invalid/v1' }));
+  const call = (fetch) => callModel({ provider, apiKey: 'k-slots', system: '', messages: message, tools: [], fetch }).then((result) => result.toolCalls);
+  assert.deepEqual(await call(reply([
+    chunk({ tool_calls: [{ id: 'a', type: 'function', function: { name: 'echo', arguments: '{"word":' } }] }),
+    chunk({ tool_calls: [{ function: { arguments: '"one"}' } }] }),
+    chunk({ tool_calls: [{ id: 'b', type: 'function', function: { name: 'echo', arguments: '{"word":"two"}' } }] }),
+  ])), [{ id: 'a', name: 'echo', input: { word: 'one' } }, { id: 'b', name: 'echo', input: { word: 'two' } }]);
+  assert.deepEqual(await call(reply([
+    chunk({ tool_calls: [{ index: 0, id: 'a', type: 'function', function: { name: 'echo', arguments: '{"word":' } }] }),
+    chunk({ tool_calls: [{ index: 0, function: { name: 'echo', arguments: '"one"}' } }] }),
+    chunk({ tool_calls: [{ index: 1, id: 'b', type: 'function', function: { name: 'read_', arguments: '{}' } }] }),
+    chunk({ tool_calls: [{ index: 1, function: { name: 'file' } }] }),
+  ])), [{ id: 'a', name: 'echo', input: { word: 'one' } }, { id: 'b', name: 'read_file', input: {} }]);
+});
+
 test('a key-limit refusal moves to the next model at once, and each request names its model', async () => {
   const provider = scriptedProvider([{ status: 403, error: 'Key limit exceeded (total limit)' }, { text: 'answer from two' }]);
   const events = [];

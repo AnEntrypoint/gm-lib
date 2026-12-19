@@ -228,6 +228,15 @@ const MALFORMED_CALL = /is not valid JSON|Unexpected token .* in JSON/i;
 
 const CALL_FINISH = new Set(['tool_calls', 'function_call', 'tool_use']);
 
+const slotOf = (partial, call) => {
+  if (Number.isInteger(call.index)) return call.index;
+  if (call.id) {
+    const known = partial.findIndex((slot) => slot?.id === call.id);
+    return known === -1 ? partial.length : known;
+  }
+  return Math.max(partial.length - 1, 0);
+};
+
 const readChat = async (events, onDelta) => {
   const out = { text: '', reasoning: '', toolCalls: [], finishReason: null, usage: {} };
   const partial = [];
@@ -257,12 +266,14 @@ const readChat = async (events, onDelta) => {
       onDelta({ type: 'text_delta', delta: delta.content });
     }
     for (const call of delta.tool_calls ?? []) {
-      const slot = partial[call.index ?? 0] ??= { id: '', name: '', arguments: '' };
+      const index = slotOf(partial, call);
+      const slot = partial[index] ??= { id: '', name: '', arguments: '' };
       if (call.id) slot.id = call.id;
-      if (call.function?.name) slot.name += call.function.name;
+      const name = call.function?.name;
+      if (name && name !== slot.name) slot.name = name.startsWith(slot.name) ? name : slot.name + name;
       if (call.function?.arguments) {
         slot.arguments += call.function.arguments;
-        onDelta({ type: 'tool_args_delta', id: slot.id || null, index: call.index ?? 0, name: slot.name, delta: call.function.arguments });
+        onDelta({ type: 'tool_args_delta', id: slot.id || null, index, name: slot.name, delta: call.function.arguments });
       }
     }
     if (choice.finish_reason) {
