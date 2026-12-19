@@ -204,7 +204,7 @@ export const createRunCodeTool = (host, siblings, { hostVerbs = HOST_VERBS.map((
       const dispatch = async (name, args) => {
         if (name === 'verbs') return verbs(args);
         if (name === 'verify_claim') return verifyViaAgents(args ?? {}, dispatch);
-      const target = ALIASES[name] ?? name;
+        const target = ALIASES[name] ?? name;
         const tool = tools.get(target);
         if (tool) {
           calls += 1;
@@ -215,7 +215,7 @@ export const createRunCodeTool = (host, siblings, { hostVerbs = HOST_VERBS.map((
         if (allowed.has(target)) {
           calls += 1;
           const value = await impl[target](args ?? {});
-          run()?.observe(target, args ?? {}, '', false);
+          run()?.observe(target, args ?? {}, '', value?.ok === false);
           return value;
         }
         throw new Error(`unknown verb: ${name}`);
