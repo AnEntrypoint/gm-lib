@@ -98,7 +98,8 @@ const portableId = (id) => {
 const argumentsOf = (text) => {
   if (!text) return {};
   try {
-    return JSON.parse(text);
+    const parsed = JSON.parse(text);
+    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : { __invalid: text };
   } catch {
     return { __invalid: text };
   }
