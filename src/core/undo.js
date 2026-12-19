@@ -1,6 +1,7 @@
 const EDITING = ['write_file', 'edit_file'];
 const CONTEXT = 2;
 const CELL_LIMIT = 4_000_000;
+const MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024;
 
 const lines = (text) => (text === '' ? [] : text.replace(/\n$/, '').split('\n'));
 
@@ -40,10 +41,10 @@ export const createUndo = (fsOp) => {
   const turns = [];
   const read = async (path) => {
     try {
-      const file = await fsOp({ op: 'read', path });
-      return file.binary ? undefined : file.text;
-    } catch {
-      return null;
+      const file = await fsOp({ op: 'read', path, maxBytes: MAX_SNAPSHOT_BYTES });
+      return file.binary || file.capped ? undefined : file.text;
+    } catch (error) {
+      return /^ENOENT|no such file/i.test(String(error?.message ?? error)) ? null : undefined;
     }
   };
   return {
