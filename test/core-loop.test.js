@@ -223,3 +223,15 @@ test('plan mode under the default surface offers run_code with only the read ver
   assert.match(toolMessages(provider.requests[1].body)[0].content, /write_file is not defined/);
   assert.equal(existsSync(join(root, 'x.txt')), false);
 });
+
+test('a turn that fails to start leaves the session free, so a scheduled prompt still runs and undo gains no step', async (t) => {
+  const { session, provider } = await sessionFor(t, () => ({ text: 'scheduled answer' }));
+  await assert.rejects(session.prompt('   '), /prompt must not be empty/);
+  assert.equal(session.undo.depth, 0);
+  await session.schedule.add({ event: { type: 'ping' }, prompt: 'scheduled work' });
+  await session.schedule.emit({ type: 'ping', value: 'now' });
+  await session.eventsIdle();
+  assert.equal(provider.requests.length, 1);
+  assert.match(provider.requests[0].body.messages.at(-1).content, /scheduled work/);
+  assert.equal(session.undo.depth, 1);
+});

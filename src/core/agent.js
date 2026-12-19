@@ -66,16 +66,15 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
   let plan = false;
   let title = record?.title;
   const usage = { turns: 0, inputTokens: 0, outputTokens: 0, lastInputTokens: 0 };
-  const deliver = (text) => {
-    if (active) active.steer(text);
-    else session.prompt(text).catch(() => {});
-  };
   let starting = false;
   const pendingSteers = [];
   const wake = (text) => {
     if (active) return Promise.resolve(active.steer(text));
     if (starting) return Promise.resolve(pendingSteers.push(text));
     return session.prompt(text);
+  };
+  const deliver = (text) => {
+    wake(text).catch(() => {});
   };
   const runCodeNow = async (body) => {
     const tool = hostTools.find((candidate) => candidate.name === 'run_code');
@@ -201,18 +200,19 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
     planMode: () => plan,
     messageCount: () => engine.messages.length,
     async *stream(text) {
+      if (active || starting) throw new Error('a turn is already running; use steer()');
       starting = true;
       publishGmStatus({ state: 'running', activity: 'thinking', model: modelLabel(engine.provider) });
-      undo.begin();
-      run = createRun({ host, task: text, verification, shell: hostTools.some((tool) => tool.name === 'Bash') });
-      eventBus.touch();
-      await run.begin(schemaOf());
-      const turn = engine.prompt(text);
-      active = turn;
-      starting = false;
-      for (const queued of pendingSteers.splice(0)) turn.steer(queued);
       let failure = null;
       try {
+        run = createRun({ host, task: text, verification, shell: hostTools.some((tool) => tool.name === 'Bash') });
+        eventBus.touch();
+        await run.begin(schemaOf());
+        const turn = engine.prompt(text);
+        undo.begin();
+        active = turn;
+        starting = false;
+        for (const queued of pendingSteers.splice(0)) turn.steer(queued);
         for await (const event of turn) {
           if (event.type === 'tool_start') publishGmStatus({ activity: event.name });
           else if (event.type === 'tool_args_delta') publishGmStatus({ activity: `writing ${event.name ?? 'arguments'}` });
