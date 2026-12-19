@@ -6,7 +6,12 @@ const MAX_OUTPUT_TOKENS = 16384;
 const DEFAULT_RETRY = Object.freeze({ attempts: 5, baseMs: 500, maxMs: 16000, priorAttempts: 0 });
 const retryOf = (provider) => ({ ...DEFAULT_RETRY, ...(provider.retry ?? {}) });
 const backoffMs = (retry, attempt) => Math.min(retry.maxMs, retry.baseMs * 2 ** (attempt - 1));
-const outageError = (provider, attempts, cause) => new Error(`network or provider outage: ${provider.name} at ${new URL(provider.endpoint).host} did not answer after ${attempts} ${attempts === 1 ? 'attempt' : 'attempts'} (${cause.message}); check the network and the provider's status before the key or the model`);
+const providerPlace = (provider) => {
+  const host = new URL(provider.endpoint).host;
+  return provider.name === host ? host : `${provider.name} at ${host}`;
+};
+
+const outageError = (provider, attempts, cause) => new Error(`network or provider outage: ${providerPlace(provider)} did not answer after ${attempts} ${attempts === 1 ? 'attempt' : 'attempts'} (${cause.message}); check the network and the provider's status before the key or the model`);
 
 const statusHint = (status, provider) => {
   if (status === 401 || status === 403) return `; the key was not accepted: check the API key for ${new URL(provider.endpoint).host}`;

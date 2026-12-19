@@ -98,3 +98,11 @@ test('a host that owns retry passes priorAttempts and the outage error counts ev
     throw new TypeError('Failed to fetch');
   }), /did not answer after 11 attempts \(Failed to fetch\)/);
 });
+
+test('the outage error names the host once when the provider is named after it', async () => {
+  const fail = async () => { throw new TypeError('Failed to fetch'); };
+  const unnamed = resolveProvider(fakeSettings({ baseUrl: 'https://fake.invalid/v1', providerName: '', retry: { attempts: 1 } }));
+  await assert.rejects(call(unnamed, fail), /network or provider outage: fake\.invalid did not answer after 1 attempt \(/);
+  const named = resolveProvider(fakeSettings({ baseUrl: 'https://fake.invalid/v1', providerName: 'deepseek', retry: { attempts: 1 } }));
+  await assert.rejects(call(named, fail), /network or provider outage: deepseek at fake\.invalid did not answer after 1 attempt \(/);
+});
