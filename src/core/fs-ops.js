@@ -190,4 +190,3 @@ export const createFsOps = (fs, { root = WORKSPACE, path: pathApi = posix } = {}
   };
   return fsOp;
 };
-
