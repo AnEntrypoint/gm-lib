@@ -304,12 +304,22 @@ const readMessages = async (events, onDelta) => {
 const redact = (text, apiKey) => (apiKey ? String(text).split(apiKey).join('[key]') : String(text));
 
 const sleep = (ms, signal) => new Promise((resolve) => {
-  const timer = setTimeout(resolve, ms);
-  signal?.addEventListener('abort', () => {
-    clearTimeout(timer);
+  if (signal?.aborted) {
     resolve();
-  }, { once: true });
+    return;
+  }
+  const settle = () => {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', settle);
+    resolve();
+  };
+  const timer = setTimeout(settle, ms);
+  signal?.addEventListener('abort', settle, { once: true });
 });
+
+const throwIfAborted = (signal) => {
+  if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : Object.assign(new Error('the model request was aborted'), { name: 'AbortError' });
+};
 
 const budgets = new Map();
 const chosenByEndpoint = new Map();
@@ -400,7 +410,9 @@ const attemptModel = async ({ provider, apiKey, system, messages, tools, effort,
   let failure = null;
   const retry = retryOf(provider);
   for (let attempt = 1; attempt <= retry.attempts; attempt++) {
+    throwIfAborted(signal);
     await paceForBudget(provider.endpoint, onEvent, signal);
+    throwIfAborted(signal);
     const started = performance.now();
     onEvent({ type: 'transport.start', attempt, method: 'POST', endpoint: provider.endpoint, model: provider.model, timestamp: started });
     let response;
@@ -442,6 +454,7 @@ const attemptModel = async ({ provider, apiKey, system, messages, tools, effort,
     if (!response.body) throw new Error(`${provider.name} sent no response body`);
     const events = sseEvents(response.body, signal);
     const result = provider.protocol === 'anthropic-messages' ? await readMessages(events, onDelta) : await readChat(events, onDelta);
+    throwIfAborted(signal);
     if (result.complete !== true) {
       failure = new Error(`${provider.name} closed the stream before the reply finished (no finish_reason and no [DONE]); the reply received so far is incomplete`);
       onEvent({ type: 'transport.error', attempt, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });
