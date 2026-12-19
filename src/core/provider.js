@@ -3,10 +3,15 @@ export const EFFORTS = ['default', 'low', 'medium', 'high', 'xhigh'];
 
 const PROTOCOLS = { 'openai-chat-completions': '/chat/completions', 'anthropic-messages': '/messages' };
 const MAX_OUTPUT_TOKENS = 16384;
-const DEFAULT_RETRY = Object.freeze({ attempts: 5, baseMs: 500, maxMs: 16000 });
+const DEFAULT_RETRY = Object.freeze({ attempts: 5, baseMs: 500, maxMs: 16000, priorAttempts: 0 });
 const retryOf = (provider) => ({ ...DEFAULT_RETRY, ...(provider.retry ?? {}) });
 const backoffMs = (retry, attempt) => Math.min(retry.maxMs, retry.baseMs * 2 ** (attempt - 1));
-const outageError = (provider, attempts, cause) => new Error(`network or provider outage: ${provider.name} at ${new URL(provider.endpoint).host} did not answer after ${attempts} attempts (${cause.message}); check the network and the provider's status before the key or the model`);
+const providerPlace = (provider) => {
+  const host = new URL(provider.endpoint).host;
+  return provider.name === host ? host : `${provider.name} at ${host}`;
+};
+
+const outageError = (provider, attempts, cause) => new Error(`network or provider outage: ${providerPlace(provider)} did not answer after ${attempts} ${attempts === 1 ? 'attempt' : 'attempts'} (${cause.message}); check the network and the provider's status before the key or the model`);
 
 const statusHint = (status, provider) => {
   if (status === 401 || status === 403) return `; the key was not accepted: check the API key for ${new URL(provider.endpoint).host}`;
@@ -448,7 +453,7 @@ const attemptModel = async ({ provider, apiKey, system, messages, tools, effort,
         await sleep(waitMs, signal);
         continue;
       }
-      return { failure: outageError(provider, attempt, failure), retryable: true };
+      return { failure: outageError(provider, retry.priorAttempts + attempt, failure), retryable: true };
     }
     onEvent({ type: 'transport.response', attempt, status: response.status, elapsedMs: Math.round(performance.now() - started), requestId: response.headers.get('x-request-id'), generationId: null, model: provider.model, provider: provider.name, timestamp: performance.now() });
     const budget = budgetOf(response.headers);
@@ -469,7 +474,7 @@ const attemptModel = async ({ provider, apiKey, system, messages, tools, effort,
         await sleep(waitMs, signal);
         continue;
       }
-      return { failure: response.status >= 500 ? outageError(provider, attempt, failure) : failure, retryable: true };
+      return { failure: response.status >= 500 ? outageError(provider, retry.priorAttempts + attempt, failure) : failure, retryable: true };
     }
     if (!response.body) throw new Error(`${provider.name} sent no response body`);
     const events = sseEvents(response.body, signal);

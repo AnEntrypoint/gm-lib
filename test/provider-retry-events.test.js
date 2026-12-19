@@ -28,7 +28,7 @@ test('retry attempts 1 through settings reaches the provider and a transient 503
     return new Response('busy', { status: 503 });
   };
   const events = [];
-  await assert.rejects(call(provider, fetch, { onEvent: (event) => events.push(event) }), /network or provider outage: .* did not answer after 1 attempts \(.*HTTP 503/);
+  await assert.rejects(call(provider, fetch, { onEvent: (event) => events.push(event) }), /network or provider outage: .* did not answer after 1 attempt \(.*HTTP 503/);
   assert.equal(calls, 1);
   assert.deepEqual(events.map((event) => event.type), ['transport.start', 'transport.response']);
 });
@@ -46,7 +46,7 @@ test('retry attempts 1 returns a 429 and a thrown fetch at once, and attempts 2 
   await assert.rejects(call(provider, async () => {
     calls += 1;
     throw new TypeError('Failed to fetch');
-  }, { onEvent: (event) => events.push(event) }), /did not answer after 1 attempts \(Failed to fetch\)/);
+  }, { onEvent: (event) => events.push(event) }), /did not answer after 1 attempt \(Failed to fetch\)/);
   assert.equal(calls, 1);
   assert.equal(events.filter((event) => event.type === 'transport.retry').length, 0);
   assert.equal(events.filter((event) => event.type === 'transport.error').length, 1);
@@ -84,4 +84,25 @@ test('onEvent receives the retry events with the fields a host bridges to its ow
     assert.equal(typeof event.timestamp, 'number');
   }
   assert.deepEqual(events.map((event) => event.type), ['transport.start', 'transport.error', 'transport.retry', 'transport.start', 'transport.response', 'transport.retry', 'transport.start', 'transport.response']);
+});
+
+test('a host that owns retry passes priorAttempts and the outage error counts every attempt it made', async () => {
+  const provider = resolveProvider(fakeSettings({ baseUrl: 'https://fake.invalid/v1', retry: { attempts: 1, priorAttempts: 10 } }));
+  let calls = 0;
+  await assert.rejects(call(provider, async () => {
+    calls += 1;
+    return new Response('busy', { status: 503 });
+  }), /did not answer after 11 attempts \(.*HTTP 503/);
+  assert.equal(calls, 1);
+  await assert.rejects(call(provider, async () => {
+    throw new TypeError('Failed to fetch');
+  }), /did not answer after 11 attempts \(Failed to fetch\)/);
+});
+
+test('the outage error names the host once when the provider is named after it', async () => {
+  const fail = async () => { throw new TypeError('Failed to fetch'); };
+  const unnamed = resolveProvider(fakeSettings({ baseUrl: 'https://fake.invalid/v1', providerName: '', retry: { attempts: 1 } }));
+  await assert.rejects(call(unnamed, fail), /network or provider outage: fake\.invalid did not answer after 1 attempt \(/);
+  const named = resolveProvider(fakeSettings({ baseUrl: 'https://fake.invalid/v1', providerName: 'deepseek', retry: { attempts: 1 } }));
+  await assert.rejects(call(named, fail), /network or provider outage: deepseek at fake\.invalid did not answer after 1 attempt \(/);
 });
