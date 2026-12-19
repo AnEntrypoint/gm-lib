@@ -247,6 +247,21 @@ test('a turn that fails to start leaves the session free, so a scheduled prompt 
   assert.equal(session.undo.depth, 1);
 });
 
+test('cancelling a turn stops waiting for a run_code body that is still awaiting', async (t) => {
+  const { session } = await sessionFor(t, [{ tools: [{ name: 'run_code', args: { body: 'await new Promise((resolve) => setTimeout(resolve, 6000)); return 1;' } }] }, { text: 'never' }], { session: { surface: 'code' } });
+  let cancelledAt = 0;
+  await assert.rejects(async () => {
+    for await (const event of session.stream('wait for it')) {
+      if (event.type === 'tool_start' && !cancelledAt) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        cancelledAt = performance.now();
+        session.abort();
+      }
+    }
+  }, /cancelled/);
+  assert.ok(performance.now() - cancelledAt < 3000, `the turn settled ${Math.round(performance.now() - cancelledAt)} ms after the cancel`);
+});
+
 test('when the afterTools hook throws, the turn fails with every tool result already logged, so the next request is valid', async () => {
   const provider = scriptedProvider([{ tools: [{ name: 'echo', args: { word: 'hi' } }] }, { text: 'next turn' }]);
   const echo = defineTool('echo', 'echo a word', { word: { type: 'string' } }, ['word'], async ({ word }) => `echo:${word}`, { idempotent: true });
