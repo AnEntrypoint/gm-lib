@@ -24,6 +24,8 @@ export const writeJsonAtomic = (path, value) => {
   renameSync(temp, path);
 };
 
+const deletePending = (error) => process.platform === 'win32' && (error.code === 'EPERM' || error.code === 'EACCES');
+
 const holderOf = (lock) => {
   try {
     return Number.parseInt(readFileSync(lock, 'utf8'), 10);
@@ -37,7 +39,7 @@ const breakStale = (lock, holder) => {
   try {
     closeSync(openSync(breaker, 'wx'));
   } catch (error) {
-    if (error.code !== 'EEXIST') throw error;
+    if (error.code !== 'EEXIST' && !deletePending(error)) throw error;
     return false;
   }
   try {
@@ -58,6 +60,11 @@ export const withLock = async (path, work, { pollMs = 20, timeoutMs = 10000 } = 
       writeFileSync(lock, String(process.pid));
       break;
     } catch (error) {
+      if (deletePending(error)) {
+        if (Date.now() >= until) throw error;
+        await sleep(pollMs);
+        continue;
+      }
       if (error.code !== 'EEXIST') throw error;
       const holder = holderOf(lock);
       if (Number.isInteger(holder) && !alive(holder) && breakStale(lock, holder)) continue;
