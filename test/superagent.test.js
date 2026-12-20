@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -245,4 +245,28 @@ test('house keeps a day-old ticket that is still running and its result, and pru
   assert.deepEqual(house.removed.sort(), ['gate result proj-dead-1.log', 'gate ticket proj-dead-1.json']);
   assert.equal(existsSync(join(gate, 'tickets', 'proj-live-1.json')), true);
   assert.equal(existsSync(join(gate, 'results', 'proj-live-1.log')), true);
+});
+
+test('an interrupted instruct stops the peer turn and journals it', { skip: process.platform === 'win32' && 'a signal sent to a Windows process cannot be caught' }, async (t) => {
+  const fx = fixture(t);
+  const server = createServer(async (request, response) => {
+    for await (const part of request) void part;
+    await new Promise((done) => setTimeout(done, 20000));
+    response.end();
+  });
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  t.after(() => server.close());
+  server.unref();
+  const env = { ...fx.env, GM_BASE_URL: `http://127.0.0.1:${server.address().port}/v1` };
+  assert.equal((await sa(['start', 'alpha', fx.project], env, fx.ws)).code, 0);
+  const child = spawn(process.execPath, [BIN, 'superagent', 'instruct', 'alpha', 'wait'], { cwd: fx.ws, env });
+  const exited = new Promise((done) => child.on('close', done));
+  const busy = join(fx.home, '.gm', 'superagent', 'busy', 'alpha.json');
+  while (!existsSync(busy)) await new Promise((done) => setTimeout(done, 50));
+  const { pid } = JSON.parse(readFileSync(busy, 'utf8'));
+  child.kill('SIGINT');
+  assert.notEqual(await exited, 0);
+  const kinds = (await sa(['journal', 'alpha'], env, fx.ws)).stdout.trim().split('\n').map((line) => JSON.parse(line).kind);
+  assert.deepEqual(kinds.slice(-2), ['stop', 'turn']);
+  assert.throws(() => process.kill(pid, 0));
 });

@@ -213,7 +213,15 @@ export const runSuperagentCommand = async (argv, { root, home, env = process.env
     else if (verb === 'status') show(superagent.status(rest[0]));
     else if (verb === 'resume') show(superagent.resume(rest[0]));
     else if (verb === 'instruct') {
-      const reply = await superagent.instruct(rest[0], rest.slice(1).join(' '));
+      const interrupt = () => {
+        try {
+          superagent.stop(rest[0]);
+        } catch {}
+      };
+      for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, interrupt);
+      const reply = await superagent.instruct(rest[0], rest.slice(1).join(' ')).finally(() => {
+        for (const signal of ['SIGINT', 'SIGTERM']) process.off(signal, interrupt);
+      });
       stdout.write(`${reply.text}\n`);
       if (reply.exitCode !== 0) stderr.write(`${reply.stderr}\n`);
       return reply.exitCode;
