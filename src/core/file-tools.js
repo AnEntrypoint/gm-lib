@@ -372,7 +372,8 @@ const editTool = (host, op, serial) => ({
     old_string: { type: 'string', description: 'The exact text to replace.' },
     new_string: { type: 'string', description: 'The replacement text.' },
     replace_all: { type: 'boolean', description: 'Set true only when every occurrence of old_string should be replaced. Defaults to false.' },
-  }, ['path']),
+  }, ['path', 'old_string', 'new_string']),
+  aliases: EDIT_ALIASES,
   idempotent: false,
   execute: async (input) => {
     const { absolutePath, shownPath } = pathsFor(host.workspace);

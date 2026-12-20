@@ -25,6 +25,8 @@ const promptText = (input) => {
   }).join('\n');
 };
 
+const aliased = (tool, input) => (tool.aliases && input && typeof input === 'object' && !Array.isArray(input) ? Object.fromEntries(Object.entries(input).map(([key, value]) => [tool.aliases[key] ?? key, value])) : input);
+
 const validateTools = (tools) => {
   const list = Array.isArray(tools) ? tools : Object.entries(tools ?? {}).map(([name, tool]) => ({ ...tool, name: tool.name ?? name }));
   const seen = new Set();
@@ -220,8 +222,8 @@ export const createGmEngine = (options = {}) => {
       } else if (invalid !== undefined) {
         content = cut ? `${call.name} arguments were cut off: ${cutNote()} while writing them, so the call did not run. Send it again in smaller parts, for example a large file as several writes or edits.` : `${call.name} arguments must be valid JSON`;
         isError = true;
-      } else if (schemaProblems(tool.inputSchema, call.input ?? {}).length > 0) {
-        content = `${call.name} arguments are invalid: ${schemaProblems(tool.inputSchema, call.input ?? {}).map((problem) => `field "${problem.field}" ${problem.reason}`).join('; ')}`;
+      } else if (schemaProblems(tool.inputSchema, aliased(tool, call.input ?? {})).length > 0) {
+        content = `${call.name} arguments are invalid: ${schemaProblems(tool.inputSchema, aliased(tool, call.input ?? {})).map((problem) => `field "${problem.field}" ${problem.reason}`).join('; ')}`;
         isError = true;
       } else {
         try {

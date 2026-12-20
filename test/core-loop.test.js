@@ -353,3 +353,16 @@ test('two Agent calls in one run_code body get distinct names, and resume reache
   assert.equal(new Set(result.names).size, 2, JSON.stringify(result));
   assert.equal(result.again, 'resumed A');
 });
+
+test('edit_file requires old_string and new_string in its schema, and the old and new aliases still pass the check', async (t) => {
+  const { session, provider, root } = await sessionFor(t, [
+    { tools: [{ name: 'edit_file', args: { path: 'a.txt', old: 'one', new: 'two' } }, { name: 'edit_file', args: { path: 'a.txt' } }] },
+    { text: 'done' },
+  ]);
+  writeFileSync(join(root, 'a.txt'), 'one\n');
+  await session.prompt('edit');
+  const [aliased, bare] = toolMessages(provider.requests[1].body).map((message) => message.content);
+  assert.match(aliased, /^edited /);
+  assert.match(bare, /edit_file arguments are invalid: field "old_string" is required; field "new_string" is required/);
+  assert.equal(readFileSync(join(root, 'a.txt'), 'utf8'), 'two\n');
+});
