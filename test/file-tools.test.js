@@ -49,7 +49,7 @@ test('concurrent edits and appends to one file all land, and undo restores the c
   writeFileSync(join(dir, 'f.txt'), 'alpha\nbeta\ngamma\n');
   await Promise.all([
     tools.edit_file.execute({ path: 'f.txt', old_string: 'alpha', new_string: 'ALPHA' }),
-    tools.edit_file.execute({ path: join(dir, 'f.txt'), old_string: 'gamma', new_string: 'GAMMA' }),
+    tools.edit_file.execute({ path: './f.txt', old_string: 'gamma', new_string: 'GAMMA' }),
     tools.write_file.execute({ path: 'f.txt', content: 'delta\n', mode: 'append' }),
   ]);
   assert.equal(nodeFs.readFileSync(join(dir, 'f.txt'), 'utf8'), 'ALPHA\nbeta\nGAMMA\ndelta\n');

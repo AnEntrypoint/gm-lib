@@ -292,7 +292,7 @@ test('the inspector sees a live process tree and a shell blocked on stdin', { sk
   }
 });
 
-test('a Bash call that times out stops only its own command, not a call running beside it', async (t) => {
+test('a Bash call that times out stops only its own command, not a call running beside it', { skip: !posix }, async (t) => {
   const host = createNodeHost({ root: process.cwd(), home: tmpdir() });
   const tool = createBashTool(host);
   const [slow, beside] = await Promise.allSettled([tool.execute({ command: 'sleep 5', timeout: 1 }), tool.execute({ command: 'sleep 2; echo beside-finished' })]);
@@ -303,7 +303,7 @@ test('a Bash call that times out stops only its own command, not a call running 
   assert.equal(createNodeHost({ root: process.cwd(), home: tmpdir(), bash: async () => ({ output: '', exitCode: 0 }) }).bashCancelsBySignal, false);
 });
 
-test('a Bash verb with no timeout is stopped at its run_code body deadline instead of running on', async (t) => {
+test('a Bash verb with no timeout is stopped at its run_code body deadline instead of running on', { skip: !posix }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gm-lib-deadline-'));
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const host = createNodeHost({ root: dir, home: dir });
