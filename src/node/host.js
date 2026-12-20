@@ -53,6 +53,14 @@ export const nodeEnvironmentPrompt = (root) => [
   '- run_code bodies run in this Node process: require resolves packages from the workspace, and format esm allows import statements.',
 ].join('\n');
 
+export const nodeSuperagentEnvironmentPrompt = (root) => [
+  '# Environment',
+  '',
+  `- You run in a terminal on the user's computer through gm, a Node CLI, as the superagent dispatcher. Your workspace is \`${root}\`; specs/, specs/queue/ and specs/decisions.md are read from it.`,
+  '- Your only tools are list_projects, start, status, instruct, journal, stop and cycle. There is no Bash, run_code, file, git, gate or subagent tool here, so every such step is an instruct to a peer.',
+  '- Each peer is its own `gm -p --scope full` process in its folder, with every tool, on the model and provider this dispatcher was started with. A peer starts gate tickets from its own shell with `gm gate run`, and cycle shows them.',
+].join('\n');
+
 export const createNodeBash = ({ root, shell = 'bash', env = process.env, scrubEnv = true, maxOutputBytes = MAX_OUTPUT_BYTES, maxSpillBytes = MAX_SPILL_BYTES }) => {
   const spawned = new Map();
   const running = new Set();
@@ -114,6 +122,7 @@ export const createNodeHost = ({ root = process.cwd(), home = homedir(), shell =
     home,
     sessionDir: sessionDir ?? nodeSessionDir(workspace, home),
     environmentPrompt: environmentPrompt ?? nodeEnvironmentPrompt(workspace),
+    superagentEnvironmentPrompt: nodeSuperagentEnvironmentPrompt(workspace),
     runtime,
     version,
     fsOp: createFsOps(nodeFs, { root: workspace, path: nodePath }),

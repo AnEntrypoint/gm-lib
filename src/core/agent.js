@@ -48,7 +48,7 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
   resolveProvider(settings);
   const eventRegistry = hub ? hub.registry : createSourceRegistry(eventSources);
   if (hub) for (const definition of eventSources) if (!eventRegistry.has(definition.name)) eventRegistry.register(definition);
-  const systemPrompt = scope === 'full' ? `${systemPromptFor(host)}\n\n${CAPABILITIES_PROMPT}` : systemPromptFor(host);
+  const systemPrompt = scope === 'full' ? `${systemPromptFor(host)}\n\n${CAPABILITIES_PROMPT}` : systemPromptFor({ ...host, environmentPrompt: host?.superagentEnvironmentPrompt });
   const workspace = host?.workspace ?? '/workspace';
   const record = resume === null ? null : resume === 'latest' ? await store.latest().then((entry) => (entry ? store.load(entry.id) : null)) : await store.load(resume);
   if (resume !== null && resume !== 'latest' && record === null) throw new Error(`saved session ${resume} not found; refusing a fresh start`);
