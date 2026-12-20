@@ -9,7 +9,7 @@ import { PEER_NAME } from '../core/superagent-tools.js';
 import { validateSessionId } from '../core/session.js';
 import { createGate } from './gate.js';
 import { nodeSessionDir } from './host.js';
-import { alive, readJson, sleep, writeJsonAtomic as writeJson } from './state.js';
+import { alive, countFlag, readJson, sleep, withLock, writeJsonAtomic as writeJson } from './state.js';
 
 const BIN = fileURLToPath(new URL('../../bin/gm.js', import.meta.url));
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -59,36 +59,45 @@ export const createSuperagent = ({ root, home, env = process.env, projectsRoot =
     return { name, session: peer.session };
   };
 
-  const instruct = (name, prompt) => {
+  const instruct = async (name, prompt) => {
     const peer = peerOf(name);
     if (typeof prompt !== 'string' || prompt.trim() === '') throw failure('a prompt is required', 'NO_PROMPT', 2);
-    if (busyOf(name) !== null) throw failure(`peer ${name} is busy; send at its turn end`, 'BUSY', 3);
-    const first = !sessionSaved(peer) && turnsOf(name).length === 0;
-    if (!first) resume(name);
-    const sessionArgs = first ? ['--session', peer.session] : ['-r', peer.session];
-    return new Promise((done) => {
+    mkdirSync(join(dir, 'busy'), { recursive: true });
+    const turn = await withLock(lockOf(name), () => {
+      if (busyOf(name) !== null) throw failure(`peer ${name} is busy; send at its turn end`, 'BUSY', 3);
+      const first = !sessionSaved(peer) && turnsOf(name).length === 0;
+      if (!first) resume(name);
+      const sessionArgs = first ? ['--session', peer.session] : ['-r', peer.session];
       const child = spawn(process.execPath, [BIN, '--cwd', peer.dir, '--scope', 'full', ...sessionArgs, '-p', prompt], { cwd: peer.dir, env, detached: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       writeJson(lockOf(name), { pid: child.pid, startedAt: new Date().toISOString() });
-      let text = '';
-      let errors = '';
-      child.stdout.on('data', (chunk) => {
-        text += chunk;
-      });
-      child.stderr.on('data', (chunk) => {
-        errors += chunk;
-      });
-      let settled = false;
-      const settle = (exitCode, extra = '') => {
-        if (settled) return;
-        settled = true;
-        rmSync(lockOf(name), { force: true });
-        const reply = { name, exitCode, text: text.trim(), stderr: `${errors}${extra}`.trim().slice(-2000) };
-        record(name, { kind: 'turn', ...reply });
-        done(reply);
-      };
-      child.on('error', (error) => settle(127, String(error.message)));
-      child.on('close', (code, signal) => settle(code ?? (signal ? 143 : 1)));
+      record(name, { kind: 'instruct', pid: child.pid ?? null, prompt });
+      return { done: new Promise((done) => {
+        let text = '';
+        let errors = '';
+        const out = new TextDecoder();
+        const err = new TextDecoder();
+        child.stdout.on('data', (chunk) => {
+          text += out.decode(chunk, { stream: true });
+        });
+        child.stderr.on('data', (chunk) => {
+          errors += err.decode(chunk, { stream: true });
+        });
+        let settled = false;
+        const settle = (exitCode, extra = '') => {
+          if (settled) return;
+          settled = true;
+          text += out.decode();
+          errors += err.decode();
+          rmSync(lockOf(name), { force: true });
+          const reply = { name, exitCode, text: text.trim(), stderr: `${errors}${extra}`.trim().slice(-2000) };
+          record(name, { kind: 'turn', ...reply });
+          done(reply);
+        };
+        child.on('error', (error) => settle(127, String(error.message)));
+        child.on('close', (code, signal) => settle(code ?? (signal ? 143 : 1)));
+      }) };
     });
+    return turn.done;
   };
 
   const statusOf = (peer) => {
@@ -124,8 +133,8 @@ export const createSuperagent = ({ root, home, env = process.env, projectsRoot =
     instruct,
     stop,
     status: (name) => (name ? statusOf(peerOf(name)) : Object.values(peers()).map(statusOf)),
-    journal: (name, count = 10) => linesOf(journalOf(name)).slice(-count),
-    list: () => ({ peers: Object.keys(peers()), projects: namesIn(projectsRoot, (name) => existsSync(join(projectsRoot, name, 'AGENTS.md')) || existsSync(join(projectsRoot, name, '.git'))) }),
+    journal: (name, count = 10) => (count === 0 ? [] : linesOf(journalOf(name)).slice(-count)),
+    list: () => ({ workspace: resolve(root), projectsDir: resolve(projectsRoot), peers: Object.keys(peers()), projects: namesIn(projectsRoot, (name) => existsSync(join(projectsRoot, name, 'AGENTS.md')) || existsSync(join(projectsRoot, name, '.git'))) }),
     decisions,
     reconcile() {
       const ledger = decisions().map((line) => Number(/^- D(\d+) /.exec(line)[1]));
@@ -163,14 +172,18 @@ export const createSuperagent = ({ root, home, env = process.env, projectsRoot =
         removed.push(label);
         if (!dryRun) rmSync(path, { recursive: true, force: true });
       };
-      for (const file of namesIn(join(dir, 'busy'), () => true)) {
+      for (const file of namesIn(join(dir, 'busy'), (entry) => entry.endsWith('.json'))) {
         const lock = readJson(join(dir, 'busy', file), null);
         if (lock !== null && !alive(lock.pid)) drop(join(dir, 'busy', file), `stale busy lock ${file}`);
       }
+      const running = (file) => {
+        const ticket = readJson(join(home, '.gm', 'gate', 'tickets', `${file.replace(/\.(json|log)$/, '')}.json`), null);
+        return ticket?.status === 'running' && alive(ticket.pid);
+      };
       for (const sub of ['results', 'tickets']) {
         const folder = join(home, '.gm', 'gate', sub);
         for (const file of namesIn(folder, () => true)) {
-          if (Date.now() - statSync(join(folder, file)).mtimeMs > DAY_MS) drop(join(folder, file), `gate ${sub === 'results' ? 'result' : 'ticket'} ${file}`);
+          if (Date.now() - statSync(join(folder, file)).mtimeMs > DAY_MS && !running(file)) drop(join(folder, file), `gate ${sub === 'results' ? 'result' : 'ticket'} ${file}`);
         }
       }
       return { dryRun, removed };
@@ -201,11 +214,19 @@ export const runSuperagentCommand = async (argv, { root, home, env = process.env
     else if (verb === 'status') show(superagent.status(rest[0]));
     else if (verb === 'resume') show(superagent.resume(rest[0]));
     else if (verb === 'instruct') {
-      const reply = await superagent.instruct(rest[0], rest.slice(1).join(' '));
+      const interrupt = () => {
+        try {
+          superagent.stop(rest[0]);
+        } catch {}
+      };
+      for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, interrupt);
+      const reply = await superagent.instruct(rest[0], rest.slice(1).join(' ')).finally(() => {
+        for (const signal of ['SIGINT', 'SIGTERM']) process.off(signal, interrupt);
+      });
       stdout.write(`${reply.text}\n`);
       if (reply.exitCode !== 0) stderr.write(`${reply.stderr}\n`);
       return reply.exitCode;
-    } else if (verb === 'journal') for (const entry of superagent.journal(rest[0], Number(rest[1] ?? 10))) stdout.write(`${JSON.stringify(entry)}\n`);
+    } else if (verb === 'journal') for (const entry of superagent.journal(rest[0], countFlag(rest[1], 10, 'the journal count'))) stdout.write(`${JSON.stringify(entry)}\n`);
     else if (verb === 'stop') show(superagent.stop(rest[0]));
     else if (verb === 'cycle') show(superagent.cycle());
     else if (verb === 'reconcile') show(superagent.reconcile());
@@ -213,7 +234,7 @@ export const runSuperagentCommand = async (argv, { root, home, env = process.env
     else if (verb === 'house') show(superagent.house({ dryRun: rest.includes('--dry-run') }));
     else if (verb === 'watch') {
       const at = rest.indexOf('--timeout');
-      show(await superagent.watch(at < 0 ? 600000 : Number(rest[at + 1])));
+      show(await superagent.watch(countFlag(at < 0 ? undefined : rest[at + 1] ?? '', 600000, '--timeout')));
     }
     else {
       stderr.write('usage: gm superagent list | start <name> <dir> | status [name] | resume <name> | instruct <name> <prompt> | journal <name> [n] | stop <name> | cycle | decisions | house [--dry-run] | watch [--timeout ms]\n');

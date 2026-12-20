@@ -48,14 +48,25 @@ export const nodeEnvironmentPrompt = (root) => [
   '',
   `- You run in a terminal on the user's computer through gm, a Node CLI. The workspace is \`${root}\`, a real directory: the file tools and the Bash tool both act on the real filesystem, and relative paths resolve against the workspace.`,
   '- The Bash tool starts a fresh bash process for each call in the workspace (or in cwd when given); cd and exported variables do not carry over, so chain dependent steps with && in one command.',
-  '- A long-running process (a server, a watcher) must be started detached with its output sent to a log file, and stopped by its PID before you finish; never leave one running unless the user asks.',
+  '- The guidance above about background tasks and WaitFor does not apply here: the Bash tool has no run_in_background, WaitFor, TaskOutput or TaskStop. Run a build or test suite in the foreground with a `timeout` in seconds sized to it, and read its exit code and output from the result.',
+  '- A long-running process (a server, a watcher) must be started detached with its output sent to a log file, for example `node server.js > server.log 2>&1 & echo $!`, and stopped by its PID before you finish; never leave one running unless the user asks.',
   '- run_code bodies run in this Node process: require resolves packages from the workspace, and format esm allows import statements.',
+].join('\n');
+
+export const nodeSuperagentEnvironmentPrompt = (root) => [
+  '# Environment',
+  '',
+  `- You run in a terminal on the user's computer through gm, a Node CLI, as the superagent dispatcher. Your workspace is \`${root}\`; specs/, specs/queue/ and specs/decisions.md are read from it.`,
+  '- Your only tools are list_projects, start, status, instruct, journal, stop and cycle. There is no Bash, run_code, file, git, gate or subagent tool here, so every such step is an instruct to a peer.',
+  '- The guidance above about background tasks, WaitFor, edits, shell text and checks is for the peers, which have those tools. There is no WaitFor here: you wait for a peer with its instruct call, which returns when its turn ends.',
+  `- list_projects returns workspace (this folder), projectsDir (its parent) and projects, the names of the folders in projectsDir that hold an AGENTS.md or a .git. A task that names no project is about this workspace: start a peer on \`${root}\` for it.`,
+  '- Each peer is its own `gm -p --scope full` process in its folder, with every tool, on the model and provider this dispatcher was started with. A peer starts gate tickets from its own shell with `gm gate run`, and cycle shows them.',
 ].join('\n');
 
 export const createNodeBash = ({ root, shell = 'bash', env = process.env, scrubEnv = true, maxOutputBytes = MAX_OUTPUT_BYTES, maxSpillBytes = MAX_SPILL_BYTES }) => {
   const spawned = new Map();
   const running = new Set();
-  const bash = async (command) => {
+  const bash = async (command, { signal } = {}) => {
     let handle;
     try {
       handle = spawnSubprocess({
@@ -72,12 +83,16 @@ export const createNodeBash = ({ root, shell = 'bash', env = process.env, scrubE
     }
     running.add(handle);
     spawned.set(handle.pid, { startedAt: Date.now(), handle });
+    const stop = () => handle.terminate();
+    if (signal?.aborted) stop();
+    else signal?.addEventListener('abort', stop, { once: true });
     try {
       const { exitCode, signal } = await handle.done;
       return { output: boundedText(handle.collected.stdout.finalize()), exitCode: exitCode ?? (signal ? 128 + (signal === 'SIGKILL' ? 9 : 15) : 130) };
     } catch (error) {
       return { output: boundedText(handle.collected.stdout.finalize()) + String(error?.message ?? error), exitCode: 127 };
     } finally {
+      signal?.removeEventListener('abort', stop);
       running.delete(handle);
       if (!handle.alive()) spawned.delete(handle.pid);
     }
@@ -109,11 +124,13 @@ export const createNodeHost = ({ root = process.cwd(), home = homedir(), shell =
     home,
     sessionDir: sessionDir ?? nodeSessionDir(workspace, home),
     environmentPrompt: environmentPrompt ?? nodeEnvironmentPrompt(workspace),
+    superagentEnvironmentPrompt: nodeSuperagentEnvironmentPrompt(workspace),
     runtime,
     version,
     fsOp: createFsOps(nodeFs, { root: workspace, path: nodePath }),
     withLock: (key, work) => withLock(key, work),
     bash,
+    bashCancelsBySignal: !Object.hasOwn(overrides, 'bash'),
     cancelBash,
     stopOrphans,
     runCode: createNodeRunCode(workspace),

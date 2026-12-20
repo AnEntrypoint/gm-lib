@@ -2,7 +2,8 @@ import { rankModels } from './run-events.js';
 export const EFFORTS = ['default', 'low', 'medium', 'high', 'xhigh'];
 
 const PROTOCOLS = { 'openai-chat-completions': '/chat/completions', 'anthropic-messages': '/messages' };
-const MAX_OUTPUT_TOKENS = 16384;
+export const DEFAULT_MAX_TOKENS = 16384;
+export const maxTokensOf = (provider) => provider.models?.[provider.model]?.maxOutputTokens ?? provider.maxTokens ?? DEFAULT_MAX_TOKENS;
 const DEFAULT_RETRY = Object.freeze({ attempts: 5, baseMs: 500, maxMs: 16000, priorAttempts: 0 });
 const retryOf = (provider) => ({ ...DEFAULT_RETRY, ...(provider.retry ?? {}) });
 const backoffMs = (retry, attempt) => Math.min(retry.maxMs, retry.baseMs * 2 ** (attempt - 1));
@@ -13,7 +14,8 @@ const providerPlace = (provider) => {
 
 const outageError = (provider, attempts, cause) => new Error(`network or provider outage: ${providerPlace(provider)} did not answer after ${attempts} ${attempts === 1 ? 'attempt' : 'attempts'} (${cause.message}); check the network and the provider's status before the key or the model`);
 
-const statusHint = (status, provider) => {
+const statusHint = (status, provider, detail = '') => {
+  if (status === 400 && /max_tokens|max_completion_tokens|max_output_tokens|output tokens/i.test(detail)) return `; the request asked for max_tokens ${maxTokensOf(provider)}: set GM_MAX_TOKENS (settings.maxTokens) to the model's output limit`;
   if (status === 401 || status === 403) return `; the key was not accepted: check the API key for ${new URL(provider.endpoint).host}`;
   if (status === 404) return `; the endpoint or model was not found: check the model id (${provider.model}) and the base URL`;
   return '';
@@ -43,6 +45,7 @@ export const gmSettings = (value = {}) => {
     models: provider?.models ?? source.models ?? {},
     effort: text('effort') || (source.thinking && source.thinking !== 'off' ? String(source.thinking) : 'default'),
     sessionDir: source.sessionDir,
+    ...(source.maxTokens !== undefined && source.maxTokens !== null && source.maxTokens !== '' ? { maxTokens: source.maxTokens } : {}),
     ...(source.retry && typeof source.retry === 'object' ? { retry: source.retry } : {}),
     fallbacks: Array.isArray(source.fallbacks) ? source.fallbacks : text('fallbackModels').split(',').map((item) => item.trim()).filter(Boolean),
   };
@@ -61,7 +64,12 @@ export const resolveProvider = (settings = gmSettings()) => {
     throw new Error('gm: the provider baseUrl must be an absolute URL');
   }
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) throw new Error('gm: the provider baseUrl must use https, or http on localhost');
-  return { name: settings.providerName || url.host, protocol, endpoint: `${base}${PROTOCOLS[protocol]}`, model: settings.model, models: settings.models, fallbacks: settings.fallbacks ?? [], ...(settings.retry ? { retry: settings.retry } : {}) };
+  let maxTokens;
+  if (settings.maxTokens !== undefined) {
+    maxTokens = typeof settings.maxTokens === 'string' && /^\d+$/.test(settings.maxTokens.trim()) ? Number(settings.maxTokens.trim()) : settings.maxTokens;
+    if (!Number.isSafeInteger(maxTokens) || maxTokens < 1) throw new Error(`gm: maxTokens (GM_MAX_TOKENS) must be a whole number of tokens above 0; got ${JSON.stringify(settings.maxTokens)}`);
+  }
+  return { name: settings.providerName || url.host, protocol, endpoint: `${base}${PROTOCOLS[protocol]}`, model: settings.model, models: settings.models, fallbacks: settings.fallbacks ?? [], ...(maxTokens !== undefined ? { maxTokens } : {}), ...(settings.retry ? { retry: settings.retry } : {}) };
 };
 
 export const modelLabel = (provider) => `${provider.name}/${provider.model}`;
@@ -104,11 +112,14 @@ const argumentsOf = (text) => {
   if (!text) return {};
   try {
     const parsed = JSON.parse(text);
-    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : { __invalid: text };
-  } catch {
-    return { __invalid: text };
+    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+    return { __invalid: text, __error: `they are a JSON ${Array.isArray(parsed) ? 'array' : parsed === null ? 'null' : typeof parsed}, not an object` };
+  } catch (error) {
+    return { __invalid: text, __error: String(error?.message ?? error) };
   }
 };
+
+const replayedInput = (input) => (input?.__invalid !== undefined ? {} : input ?? {});
 
 const chatContent = (content) => (typeof content === 'string' ? content : content.map((block) => (block.type === 'image' ? { type: 'image_url', image_url: { url: `data:${block.mediaType};base64,${block.data}` } } : { type: 'text', text: block.text })));
 
@@ -124,7 +135,7 @@ const chatMessages = (system, messages, bare) => {
         role: 'assistant',
         content: message.text || null,
         ...(message.reasoning ? { reasoning_content: message.reasoning } : {}),
-        ...(calls.length ? { tool_calls: calls.map((call) => ({ id: portableId(call.id), type: 'function', function: { name: call.name, arguments: JSON.stringify(bare.has(call.name) ? { reason: BARE_REASON } : call.input ?? {}) } })) } : {}),
+        ...(calls.length ? { tool_calls: calls.map((call) => ({ id: portableId(call.id), type: 'function', function: { name: call.name, arguments: JSON.stringify(bare.has(call.name) ? { reason: BARE_REASON } : replayedInput(call.input)) } })) } : {}),
       });
     } else out.push({ role: 'tool', tool_call_id: portableId(message.id), content: chatContent(message.content) });
   }
@@ -142,7 +153,7 @@ const anthropicMessages = (messages) => {
     if (message.role === 'user') push('user', { type: 'text', text: message.content });
     else if (message.role === 'assistant') {
       if (message.text) push('assistant', { type: 'text', text: message.text });
-      for (const call of message.toolCalls ?? []) push('assistant', { type: 'tool_use', id: portableId(call.id), name: call.name, input: call.input ?? {} });
+      for (const call of message.toolCalls ?? []) push('assistant', { type: 'tool_use', id: portableId(call.id), name: call.name, input: replayedInput(call.input) });
     } else push('user', { type: 'tool_result', tool_use_id: portableId(message.id), content: anthropicContent(message.content), ...(message.isError ? { is_error: true } : {}) });
   }
   return out;
@@ -152,7 +163,7 @@ const effortOf = (effort) => (effort && effort !== 'default' ? effort : null);
 
 export const requestBody = ({ provider, system, messages, tools, effort }) => {
   if (provider.protocol === 'anthropic-messages') {
-    const limit = provider.models[provider.model]?.maxOutputTokens ?? MAX_OUTPUT_TOKENS;
+    const limit = maxTokensOf(provider);
     const cached = (block) => ({ ...block, cache_control: { type: 'ephemeral' } });
     const described = toolsOf(tools, provider.protocol);
     return { model: provider.model, max_tokens: limit, system: system ? [cached({ type: 'text', text: system })] : system, messages: anthropicMessages(messages), ...(described.length ? { tools: [...described.slice(0, -1), cached(described.at(-1))] } : {}), stream: true };
@@ -162,19 +173,34 @@ export const requestBody = ({ provider, system, messages, tools, effort }) => {
     model: provider.model,
     messages: chatMessages(system, messages, bareNames(tools, provider.protocol)),
     ...(tools.length ? { tools: toolsOf(tools, provider.protocol), tool_choice: 'auto' } : {}),
-    ...(provider.models[provider.model]?.maxOutputTokens ? { max_tokens: provider.models[provider.model].maxOutputTokens } : {}),
+    max_tokens: maxTokensOf(provider),
     ...(level ? { reasoning_effort: level } : {}),
     stream: true,
     stream_options: { include_usage: true },
   };
 };
 
+const STRAY_CHARS = 4000;
+
 async function* sseEvents(body, signal) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+  let data = [];
+  let stray = '';
+  let yielded = false;
   const onAbort = () => reader.cancel().catch(() => {});
   signal?.addEventListener('abort', onAbort, { once: true });
+  const line = (text) => {
+    if (text === '') {
+      const event = data.join('\n');
+      data = [];
+      return event;
+    }
+    if (text.startsWith('data:')) data.push(text.slice(5).trimStart());
+    else if (!yielded && stray.length < STRAY_CHARS && !/^(:|(event|id|retry|data)(:|$))/.test(text)) stray += `${text}\n`;
+    return '';
+  };
   try {
     for (;;) {
       let read;
@@ -184,18 +210,22 @@ async function* sseEvents(body, signal) {
         throw Object.assign(new Error(String(error?.message ?? error)), { streamRead: true, cause: error });
       }
       const { value, done } = read;
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      let at = buffer.search(/\r?\n\r?\n/);
-      while (at !== -1) {
-        const block = buffer.slice(0, at);
-        buffer = buffer.slice(at + (buffer[at] === '\r' ? 4 : 2));
-        const data = block.split(/\r?\n/).filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trimStart()).join('\n');
-        if (data) yield data;
-        at = buffer.search(/\r?\n\r?\n/);
+      buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+      const cut = !done && buffer.endsWith('\r') ? buffer.length - 1 : buffer.length;
+      const lines = buffer.slice(0, cut).split(/\r\n|\r|\n/);
+      buffer = lines.pop() + buffer.slice(cut);
+      for (const text of lines) {
+        const event = line(text);
+        if (event) {
+          yielded = true;
+          yield event;
+        }
       }
+      if (done) break;
     }
-    if (buffer.trim().startsWith('data:')) yield buffer.trim().slice(5).trimStart();
+    const event = line(buffer) || line('');
+    if (event) yield event;
+    else if (!yielded && stray.trim() !== '') throw Object.assign(new Error('the response body is not an event stream'), { notStream: true, body: stray.slice(0, STRAY_CHARS) });
   } finally {
     signal?.removeEventListener('abort', onAbort);
     await reader.cancel().catch(() => {});
@@ -341,9 +371,30 @@ const sleep = (ms, signal) => new Promise((resolve) => {
   signal?.addEventListener('abort', settle, { once: true });
 });
 
+const abortError = (signal) => (signal.reason instanceof Error ? signal.reason : Object.assign(new Error('the model request was aborted'), { name: 'AbortError' }));
+
 const throwIfAborted = (signal) => {
-  if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : Object.assign(new Error('the model request was aborted'), { name: 'AbortError' });
+  if (signal?.aborted) throw abortError(signal);
 };
+
+const untilAborted = (promise, signal, onAbort) => (signal ? new Promise((resolve, reject) => {
+  const abort = () => {
+    onAbort();
+    reject(abortError(signal));
+  };
+  if (signal.aborted) {
+    abort();
+    return;
+  }
+  signal.addEventListener('abort', abort, { once: true });
+  promise.then((value) => {
+    signal.removeEventListener('abort', abort);
+    resolve(value);
+  }, (error) => {
+    signal.removeEventListener('abort', abort);
+    reject(error);
+  });
+}) : promise);
 
 const budgets = new Map();
 const chosenByEndpoint = new Map();
@@ -423,7 +474,7 @@ const discoverModels = async ({ provider, apiKey, transport, onEvent, signal }) 
 const rankedModels = (options) => {
   const key = options.provider.endpoint + '|' + options.apiKey;
   if (!chosenByEndpoint.has(key)) {
-    const pending = discoverModels({ ...options, signal: undefined });
+    const pending = discoverModels(options);
     chosenByEndpoint.set(key, pending);
     pending.catch(() => chosenByEndpoint.delete(key));
   }
@@ -464,7 +515,7 @@ const attemptModel = async ({ provider, apiKey, system, messages, tools, effort,
     if (!response.ok) {
       const detail = redact(await response.text().catch(() => ''), apiKey);
       const message = plainDetail(detail).slice(0, 400);
-      failure = new Error(`${provider.name} answered HTTP ${response.status}${message ? `: ${message}` : ''}${statusHint(response.status, provider)}`);
+      failure = new Error(`${provider.name} answered HTTP ${response.status}${message ? `: ${message}` : ''}${statusHint(response.status, provider, detail)}`);
       failure.status = response.status;
       if (!isRetryableStatus(response.status) && !keyRefused(response.status, detail) && !MALFORMED_CALL.test(message)) throw failure;
       if (keyRefused(response.status, detail)) return { failure, retryable: true };
@@ -487,7 +538,12 @@ const attemptModel = async ({ provider, apiKey, system, messages, tools, effort,
     try {
       result = provider.protocol === 'anthropic-messages' ? await readMessages(events, relay) : await readChat(events, relay);
     } catch (error) {
-      if (signal?.aborted || error?.streamRead !== true) throw error;
+      if (error?.notStream === true && !signal?.aborted) {
+        const detail = plainDetail(redact(error.body.trim(), apiKey)).slice(0, 400);
+        throw Object.assign(new Error(`${provider.name} answered HTTP ${response.status} with a body that is not an event stream (content-type ${response.headers.get('content-type') ?? 'none'}): ${detail}`), { status: response.status });
+      }
+      throwIfAborted(signal);
+      if (error?.streamRead !== true) throw error;
       failure = new Error(`${provider.name} broke the stream before the reply finished (${redact(error.message, apiKey)}); the reply received so far is incomplete`);
       onEvent({ type: 'transport.error', attempt, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });
       if (attempt < retry.attempts && !emitted) {
@@ -530,7 +586,15 @@ const attemptModel = async ({ provider, apiKey, system, messages, tools, effort,
 };
 
 export const callModel = async ({ provider, apiKey, system, messages, tools, effort, fetch: transport = globalThis.fetch.bind(globalThis), signal, onDelta = () => {}, onEvent = () => {} }) => {
-  const chosen = provider.model === 'auto' ? await rankedModels({ provider, apiKey, transport, onEvent, signal }) : [provider.model];
+  const discoveryKey = provider.endpoint + '|' + apiKey;
+  let discovery = null;
+  if (provider.model === 'auto') {
+    discovery = rankedModels({ provider, apiKey, transport, onEvent });
+    discovery.catch(() => {});
+  }
+  const chosen = discovery ? await untilAborted(discovery, signal, () => {
+    if (chosenByEndpoint.get(discoveryKey) === discovery) chosenByEndpoint.delete(discoveryKey);
+  }) : [provider.model];
   const candidates = [...new Set([...chosen, ...(provider.fallbacks ?? [])])];
   let failure = null;
   for (let index = 0; index < candidates.length; index++) {
@@ -540,6 +604,6 @@ export const callModel = async ({ provider, apiKey, system, messages, tools, eff
     failure = outcome.failure;
     if (index + 1 < candidates.length) onEvent({ type: 'transport.fallback', from: current.model, to: candidates[index + 1], reason: failure.message, timestamp: performance.now() });
   }
-  if (provider.model === 'auto') chosenByEndpoint.delete(provider.endpoint + '|' + apiKey);
+  if (provider.model === 'auto') chosenByEndpoint.delete(discoveryKey);
   throw failure ?? new Error('the model request failed');
 };

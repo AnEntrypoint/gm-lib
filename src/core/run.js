@@ -37,12 +37,14 @@ export const createRun = ({ host, id = newRunId(), task = '', verification = hos
   let steps = 0;
   const changed = new Map();
   const keyOf = (path) => {
+    const text = String(path).replaceAll('\\', '/');
+    const full = text.startsWith('/') || /^[A-Za-z]:\//.test(text) ? text : `${String(workspace).replaceAll('\\', '/')}/${text}`;
     const parts = [];
-    for (const part of String(path).split('/')) {
+    for (const part of full.split('/')) {
       if (part === '..') parts.pop();
       else if (part !== '' && part !== '.') parts.push(part);
     }
-    return String(path).startsWith('/') ? `/${parts.join('/')}` : `${workspace}/${parts.join('/')}`;
+    return `${full.startsWith('/') ? '/' : ''}${parts.join('/')}`;
   };
   const record = (event) => host.fsOp({ op: 'write', path: logPath, append: true, content: `${JSON.stringify({ seq: ++seq, run: id, ...event })}\n` });
   const blockersOf = async (schema) => {
@@ -117,6 +119,7 @@ export const createRun = ({ host, id = newRunId(), task = '', verification = hos
       if (isError) return;
       if (WRITE_TOOLS.has(name)) {
         const shown = String(input.to ?? input.path ?? '');
+        if (keyOf(shown).startsWith(`${keyOf(ephemeral.area)}/`)) return;
         if (name === 'fs_remove' && mode !== 'run') changed.delete(keyOf(shown));
         else changed.set(keyOf(shown), shown);
       }
@@ -129,7 +132,7 @@ export const createRun = ({ host, id = newRunId(), task = '', verification = hos
       return steps;
     },
     async housekeep() {
-      if (!(await ephemeral.dispose())) return false;
+      if (!ephemeral.cleaned() || !(await ephemeral.dispose())) return false;
       await record({ kind: 'housekeep', removed: ['area'] });
       return true;
     },

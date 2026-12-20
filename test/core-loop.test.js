@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createGmEngine, createGmSession, defineTool } from '../src/index.js';
+import { createBashTool, createGmEngine, createGmSession, createRunCodeTool, defineTool } from '../src/index.js';
 import { createNodeHost } from '../src/node/index.js';
 import { fakeSettings, scriptedProvider, toolMessages } from '../src/testing/fake-provider.js';
 
@@ -150,7 +150,7 @@ test('run_code replies are the value alone: console only when printed, failures 
   const replies = toolMessages(provider.requests[4].body).map((message) => message.content);
   assert.equal(replies[0], '{"a":1}');
   assert.deepEqual(JSON.parse(replies[1]), { value: 2, console: 'hi\n' });
-  assert.deepEqual(Object.keys(JSON.parse(replies[2])).sort(), ['mode', 'mtimeMs', 'size', 'type']);
+  assert.deepEqual(Object.keys(JSON.parse(replies[2])).sort(), ['mode', 'mtimeMs', 'ok', 'size', 'type']);
   assert.deepEqual(JSON.parse(replies[2]).size, 3);
   assert.deepEqual(JSON.parse(replies[3]), { error: 'boom' });
 });
@@ -285,4 +285,143 @@ test('text the afterTools hook adds to a result made of content blocks becomes o
   for await (const event of turn) void event;
   await turn.result;
   assert.deepEqual(toolMessages(provider.requests[1].body)[0].content, [{ type: 'text', text: 'caption' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }, { type: 'text', text: 'scoped rule' }]);
+});
+
+test('the run_code description states how tool and host verbs resolve and fail, and names MCP verbs only when there are some', async (t) => {
+  const { root } = workspace(t);
+  const host = createNodeHost({ root });
+  const failing = defineTool('Bash', 'run', { command: { type: 'string' } }, ['command'], async () => {
+    throw new Error('{"state":"failed","exit_code":2,"output_delta":"no such file\\n"}');
+  });
+  const plain = createRunCodeTool(host, () => [failing]);
+  assert.match(plain.description, /kind tool resolves to its result text/);
+  assert.match(plain.description, /rejects when the tool fails, with an Error whose message is that text/);
+  assert.match(plain.description, /kind host never rejects and resolves to an object, \{ ok: true, \.\.\.fields \} on success/);
+  assert.match(plain.description, /\{ ok: false, code, error \} on failure/);
+  assert.ok(!plain.description.includes('mcp__'));
+  const area = JSON.parse(await plain.execute({ body: "return [await verbs({ name: 'tdd_add' }), await verbs({ name: 'tdd_run' })].map((verb) => verb.description);" }, {}));
+  assert.match(area[0], /1 to 128 letters, digits, \., _ or -, with no directory; only names ending in \.test\.js, \.test\.mjs or \.test\.cjs are run/);
+  assert.match(area[0], /one directory below the project root, as test\/ is, so a test imports project code as \.\.\/<path> and a kept test that passed in the last tdd_run moves into test\/ unchanged/);
+  assert.match(area[0], /a bare node --test in the project does not run its files/);
+  assert.match(area[1], /passing lists the files whose every test passed, and each failing file is listed under failures with its exit code and the tail of its output/);
+  const result = JSON.parse(await plain.execute({ body: "const settled = await Promise.allSettled([Bash({ command: 'ls /nope' })]); const missing = await fs_stat({ path: 'nope.txt' }); return { reason: JSON.parse(settled[0].reason.message).exit_code, missing: missing.ok, kinds: [(await verbs({ name: 'Bash' })).kind, (await verbs({ name: 'fs_stat' })).kind] };" }, {}));
+  assert.deepEqual(result, { reason: 2, missing: false, kinds: ['tool', 'host'] });
+  const withMcp = createRunCodeTool(host, () => [failing, defineTool('mcp__docs__search', 'search', {}, [], async () => 'hit')]);
+  assert.match(withMcp.description, /MCP tools are verbs named mcp__<server>__<tool>\. Verbs: Bash, mcp__docs__search,/);
+});
+
+test('the Node environment prompt overrides the base prompt\'s background-task and WaitFor guidance; Bash offers only the fields it supports and a nonzero exit reads failed', async (t) => {
+  const { root } = workspace(t);
+  const host = createNodeHost({ root });
+  const bash = createBashTool(host);
+  assert.deepEqual(Object.keys(bash.inputSchema.properties), ['command', 'cwd', 'timeout', 'description']);
+  await assert.rejects(bash.execute({ command: 'true', run_in_background: true }), /run_in_background is not available on this host/);
+  await assert.rejects(bash.execute({ command: 'exit 3' }), (error) => {
+    const reply = JSON.parse(error.message);
+    assert.equal(reply.state, 'failed');
+    assert.equal(reply.exit_code, 3);
+    return true;
+  });
+  assert.equal(JSON.parse(await bash.execute({ command: 'true' })).state, 'completed');
+  assert.match(host.environmentPrompt, /background tasks and WaitFor does not apply here: the Bash tool has no run_in_background, WaitFor, TaskOutput or TaskStop/);
+  assert.match(host.environmentPrompt, /in the foreground with a `timeout` in seconds/);
+});
+
+test('a run_code body that returns a verb call it did not await, or a verb it did not call, gets a marker instead of an empty object or a dropped key', async (t) => {
+  const { root } = workspace(t);
+  const tool = createRunCodeTool(createNodeHost({ root }), () => []);
+  assert.match(tool.description, /calls a verb and returns a promise, so await it/);
+  const value = JSON.parse(await tool.execute({ body: "return { info: verbs({ name: 'fs_stat' }), names: await verbs({ names: true }), fs_stat };" }, {}));
+  assert.equal(value.info, '[unawaited Promise: put await before the verb call]');
+  assert.equal(value.fs_stat, '[function: not called; a verb is called as await name(args)]');
+  assert.ok(value.names.includes('fs_stat'));
+  const inline = createRunCodeTool({ ...createNodeHost({ root }), runCode: undefined }, () => []);
+  assert.equal(JSON.parse(await inline.execute({ body: "return [verbs({ names: true })];" }, {}))[0], '[unawaited Promise: put await before the verb call]');
+});
+
+test('two Agent calls in one run_code body get distinct names, and resume reaches the one it names', async (t) => {
+  const { root, home } = workspace(t);
+  const body = "const [a, b] = await Promise.all([Agent({ prompt: 'task A', description: 'first task here', subagent_type: 'explore' }), Agent({ prompt: 'task B', description: 'second task here', subagent_type: 'explore' })]);\nconst first = JSON.parse(a).agent;\nconst again = JSON.parse(await Agent({ resume: first, prompt: 'more work', description: 'resume the first' }));\nreturn { names: [first, JSON.parse(b).agent], again: again.result };";
+  const said = (request, text) => request.messages.some((message) => message.role === 'user' && typeof message.content === 'string' && message.content.includes(text));
+  const provider = scriptedProvider((request) => {
+    if (said(request, 'go now')) return request.messages.some((message) => message.role === 'tool') ? { text: 'root done' } : { tools: [{ name: 'run_code', args: { body } }] };
+    if (said(request, 'more work')) return { text: said(request, 'task A') ? 'resumed A' : 'resumed B' };
+    return { text: said(request, 'task A') ? 'report A' : 'report B' };
+  });
+  const session = await createGmSession({ host: createNodeHost({ root, home, fetch: provider.fetch, scope: 'full' }), settings: fakeSettings(), interactive: false });
+  t.after(() => session.close());
+  assert.equal(await session.prompt('go now'), 'root done');
+  const result = JSON.parse(toolMessages(provider.requests.at(-1).body).at(-1).content);
+  assert.equal(new Set(result.names).size, 2, JSON.stringify(result));
+  assert.equal(result.again, 'resumed A');
+});
+
+test('edit_file requires old_string and new_string in its schema, and the old and new aliases still pass the check', async (t) => {
+  const { session, provider, root } = await sessionFor(t, [
+    { tools: [{ name: 'edit_file', args: { path: 'a.txt', old: 'one', new: 'two' } }, { name: 'edit_file', args: { path: 'a.txt' } }] },
+    { text: 'done' },
+  ]);
+  writeFileSync(join(root, 'a.txt'), 'one\n');
+  await session.prompt('edit');
+  const [aliased, bare] = toolMessages(provider.requests[1].body).map((message) => message.content);
+  assert.match(aliased, /^edited /);
+  assert.match(bare, /edit_file arguments are invalid: field "old_string" is required; field "new_string" is required/);
+  assert.equal(readFileSync(join(root, 'a.txt'), 'utf8'), 'two\n');
+});
+
+test('every host verb resolves to an object with ok: true on success, so a void verb keeps its key and a success check holds', async (t) => {
+  const { root } = workspace(t);
+  const host = createNodeHost({ root });
+  const tool = createRunCodeTool(host, () => []);
+  const schemas = JSON.parse(await tool.execute({ body: "return Object.fromEntries(await Promise.all(['fs_write', 'fs_mkdir', 'fs_remove', 'fs_copy'].map(async (name) => [name, (await verbs({ name })).input_schema])));" }, {}));
+  assert.deepEqual(Object.keys(schemas), ['fs_write', 'fs_mkdir', 'fs_remove', 'fs_copy']);
+  for (const [name, schema] of Object.entries(schemas)) for (const [field, spec] of Object.entries(schema.properties)) if (field !== 'path' && field !== 'from' && field !== 'to') assert.ok(spec.description, `${name}.${field} has a description`);
+  const value = JSON.parse(await tool.execute({ body: [
+    "const made = await fs_mkdir({ path: 'build/out', recursive: true });",
+    "const wrote = await fs_write({ path: 'build/out/r.txt', text: 'hello' });",
+    "const both = await fs_write({ path: 'x', text: 'a', base64: 'YQ==' });",
+    "const exists = await fs_exists({ path: 'build/out/r.txt' });",
+    "const listed = await fs_readdir({ path: 'build/out' });",
+    "const text = await fs_read({ path: 'build/out/r.txt', encoding: 'utf8' });",
+    "const bytes = await fs_read({ path: 'build/out/r.txt' });",
+    "const copied = await fs_copy({ from: 'build/out/r.txt', to: 'c.txt' });",
+    "const moved = await fs_rename({ from: 'c.txt', to: 'd.txt' });",
+    "const removed = await fs_remove({ path: 'd.txt' });",
+    "const missing = await fs_mkdir({});",
+    "const norun = await row_add({ text: 'x' });",
+    "return { made, wrote, both, exists, listed, text, bytes, copied, moved, removed, missing, norun, ok: [made, wrote, exists, listed, text, copied, moved, removed].every((entry) => entry.ok === true) };",
+  ].join('\n') }, {}));
+  assert.equal(value.ok, true);
+  assert.deepEqual(value.made, { ok: true, path: 'build/out' });
+  assert.deepEqual(value.wrote, { ok: true, path: 'build/out/r.txt', bytes: 5 });
+  assert.equal(value.both.code, 'EINVAL');
+  assert.deepEqual(value.exists, { ok: true, exists: true });
+  assert.deepEqual(value.listed, { ok: true, entries: [{ name: 'r.txt', type: 'file' }] });
+  assert.deepEqual(value.text, { ok: true, text: 'hello' });
+  assert.deepEqual(value.bytes, { ok: true, base64: 'aGVsbG8=' });
+  assert.deepEqual(value.copied, { ok: true, from: 'build/out/r.txt', to: 'c.txt' });
+  assert.deepEqual(value.removed, { ok: true, path: 'd.txt' });
+  assert.deepEqual(value.missing, { ok: false, code: 'EINVAL', error: 'field "path" must be a string' });
+  assert.deepEqual(value.norun, { ok: false, code: 'ENORUN', error: 'no run is open' });
+});
+
+test('permission questions are asked one at a time, and always-allow answers the ones waiting', async () => {
+  const { createPermissions } = await import('../src/core/permissions.js');
+  let open = 0;
+  let peak = 0;
+  const questions = [];
+  const answers = ['y', 'a'];
+  const permissions = createPermissions({ mode: 'auto', ask: async (question) => {
+    questions.push(question);
+    open += 1;
+    peak = Math.max(peak, open);
+    await new Promise((done) => setTimeout(done, 20));
+    open -= 1;
+    return answers.shift() ?? 'n';
+  } });
+  const [bash] = permissions.wrap([{ name: 'Bash', execute: async ({ command }) => command }]);
+  assert.deepEqual(await Promise.all(['one', 'two', 'three', 'four'].map((command) => bash.execute({ command }))), ['one', 'two', 'three', 'four']);
+  assert.equal(peak, 1);
+  assert.deepEqual(questions.map((question) => question.split('?')[0]), ['Allow Bash one', 'Allow Bash two']);
+  assert.deepEqual(permissions.tally(), { ran: 4, denied: [] });
 });

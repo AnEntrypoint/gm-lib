@@ -73,12 +73,23 @@ test('the run area refuses a finish with an unmarked asset, tdd_clean removes it
   assert.equal(run.fail, 0);
   const notice = provider.requests[2].body.messages.filter((message) => message.role === 'user').at(-1).content;
   assert.match(notice, /unmarked asset scratch\.txt/);
-  assert.equal(toolMessages(provider.requests[3].body)[1].content, '["scratch.txt"]');
+  assert.equal(toolMessages(provider.requests[3].body)[1].content, '{"ok":true,"removed":["scratch.txt"]}');
   const [runId] = logOf(host).map((event) => event.run);
-  const area = join(root, 'work', 'ephemeral', runId);
+  const area = join(root, `.gm-ephemeral-${runId}`);
   assert.equal(existsSync(area), false);
   assert.equal(existsSync(join(root, 'test', 'acceptance.test.mjs')), true);
-  assert.match(readFileSync(join(root, '.gitignore'), 'utf8'), /^work\/ephemeral\/$/m);
+  assert.match(readFileSync(join(root, '.gitignore'), 'utf8'), /^\.gm-ephemeral-\*\/$/m);
+});
+
+test('tdd_add with a name outside the rule fails as EINVAL, not as an I/O error', async (t) => {
+  const steps = [
+    { tools: [{ name: 'run_code', args: { body: "return await tdd_add({ name: 'has spaces in it', body: 'x' });" } }] },
+    { text: 'done' },
+  ];
+  const { session, provider } = await sessionFor(t, steps);
+  await session.prompt('add a test');
+  const added = JSON.parse(toolMessages(provider.requests[1].body)[0].content);
+  assert.deepEqual(added, { ok: false, code: 'EINVAL', error: 'asset name "has spaces in it" must be 1 to 128 letters, digits, ., _ or -' });
 });
 
 test('a batch completes its valid items and quarantines the failing one by name', async (t) => {
@@ -108,10 +119,52 @@ test('housekeeping removes an empty test area and logs it; the audit prompt is a
   await run.addAsset({ name: 'tmp.txt', body: 'x' });
   assert.deepEqual(await run.cleanAssets(), ['tmp.txt']);
   assert.equal(await run.housekeep(), true);
-  assert.equal(existsSync(join(root, 'work', 'ephemeral', 'run-house')), false);
+  assert.equal(existsSync(join(root, '.gm-ephemeral-run-house')), false);
   assert.deepEqual(logOf(host).map((event) => event.kind), ['begin', 'asset-begin', 'asset-add', 'asset-clean', 'housekeep']);
   assert.match(systemPromptFor({}), /Audit discipline/);
   assert.doesNotMatch(systemPromptFor({ auditor: false }), /Audit discipline/);
   assert.match(systemPromptFor({ auditor: true }), /# Audit discipline/);
   assert.ok(AUDITOR_PROMPT.includes('quarantine'));
+});
+
+test('the run verbs answer ok: true with their fields, and a failing tdd_run answers ok: false with an error naming the file', async (t) => {
+  const red = "import test from 'node:test';\nimport assert from 'node:assert/strict';\ntest('red', () => assert.equal(1, 2));\n";
+  const body = `await tdd_begin({});\nconst added = await tdd_add({ name: 'red.test.mjs', body: ${JSON.stringify(red)} });\nconst row = await row_add({ text: 'prove it' });\nconst run = await tdd_run({});\nconst listed = await rows({});\nawait row_done({ id: row.id });\nconst cleaned = await tdd_clean({});\nreturn { added: added.ok, row, run: { ok: run.ok, error: run.error }, listed, cleaned };`;
+  const { session, provider } = await sessionFor(t, [{ tools: [{ name: 'run_code', args: { body } }] }, { text: 'done' }]);
+  await session.prompt('red first');
+  const value = JSON.parse(toolMessages(provider.requests[1].body)[0].content);
+  assert.equal(value.added, true);
+  assert.deepEqual(value.row, { ok: true, id: 'row-1', text: 'prove it' });
+  assert.deepEqual(value.run, { ok: false, error: '1 of 1 test files failed: red.test.mjs' });
+  assert.deepEqual(value.listed, { ok: true, rows: [{ id: 'row-1', text: 'prove it', done: false }] });
+  assert.deepEqual(value.cleaned, { ok: true, removed: ['red.test.mjs'] });
+});
+
+test('a write inside the test area never needs the changed-file check, and a write outside it still does', async (t) => {
+  const { root, home } = sandbox(t);
+  const host = createNodeHost({ root, home });
+  const run = createRun({ host, id: 'run-area-write' });
+  await run.begin();
+  await run.addAsset({ name: 'a.test.mjs', body: "import test from 'node:test';\ntest('a', () => {});\n", keep: true });
+  run.observe('write_file', { path: '.gm-ephemeral-run-area-write/.manifest.json' });
+  run.observe('fs_write', { path: join(root, '.gm-ephemeral-run-area-write', 'a.test.mjs') });
+  assert.deepEqual(await run.beforeEnd(), '');
+  run.observe('edit_file', { path: 'src/x.js' });
+  assert.match(await run.beforeEnd(), /changed file not verified after its last write: src\/x\.js/);
+});
+
+test('the area tdd_begin creates is still there in the next step, and an area emptied by tdd_clean is removed after its step', async (t) => {
+  const listArea = "return (await fs_readdir({ path: '.' })).entries.map((entry) => entry.name).filter((name) => name.startsWith('.gm-ephemeral-')).length;";
+  const steps = [
+    { tools: [{ name: 'run_code', args: { body: 'return (await tdd_begin()).ok;' } }] },
+    { tools: [{ name: 'run_code', args: { body: listArea } }] },
+    { tools: [{ name: 'run_code', args: { body: "await tdd_add({ name: 'scratch.txt', body: 'x' }); return await tdd_clean();" } }] },
+    { tools: [{ name: 'run_code', args: { body: listArea } }] },
+    { text: 'done' },
+  ];
+  const { session, provider, host } = await sessionFor(t, steps);
+  await session.prompt('use the area');
+  assert.equal(toolMessages(provider.requests[2].body).at(-1).content, '1');
+  assert.equal(toolMessages(provider.requests[4].body).at(-1).content, '0');
+  assert.deepEqual(logOf(host).filter((event) => event.kind === 'housekeep').length, 1);
 });

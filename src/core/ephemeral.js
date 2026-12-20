@@ -1,7 +1,8 @@
 const MANIFEST = '.manifest.json';
 const NAME = /^[A-Za-z0-9._-]{1,128}$/;
 const TEST_FILE = /\.test\.(m?js|cjs)$/;
-const IGNORE_LINE = 'work/ephemeral/';
+const FAILURE_CHARS = 4000;
+const IGNORE_LINE = '.gm-ephemeral-*/';
 
 const quoted = (text) => `'${String(text).replace(/'/g, "'\\''")}'`;
 
@@ -11,7 +12,7 @@ const topLevelResults = (output) => String(output).split('\n').flatMap((line) =>
 });
 
 export const createEphemeral = ({ host, workspace, id }) => {
-  const area = `${workspace}/work/ephemeral/${id}`;
+  const area = `${workspace}/.gm-ephemeral-${id}`;
   const manifestPath = `${area}/${MANIFEST}`;
   const exists = async (path) => (await host.fsOp({ op: 'exists', path })).exists;
   const manifest = async () => (await exists(manifestPath) ? JSON.parse((await host.fsOp({ op: 'read', path: manifestPath })).text) : { keep: {} });
@@ -32,7 +33,9 @@ export const createEphemeral = ({ host, workspace, id }) => {
     await host.fsOp({ op: 'write', path, content: `${current}${current === '' || current.endsWith('\n') ? '' : '\n'}${IGNORE_LINE}\n` });
     return true;
   };
+  let cleaned = false;
   const begin = async () => {
+    cleaned = false;
     await host.fsOp({ op: 'mkdir', path: area, recursive: true });
     const ignored = await ignoreLine();
     if (!(await exists(manifestPath))) await save({ keep: {} });
@@ -41,11 +44,12 @@ export const createEphemeral = ({ host, workspace, id }) => {
   let passing = new Set();
   return {
     area,
+    cleaned: () => cleaned,
     begin,
     unmarked,
     assets,
     async add({ name, body = '', keep = false }) {
-      if (!NAME.test(name) || name === MANIFEST) throw new Error(`asset name "${name}" must be 1 to 128 letters, digits, ., _ or -`);
+      if (!NAME.test(name) || name === MANIFEST) throw Object.assign(new Error(`asset name "${name}" must be 1 to 128 letters, digits, ., _ or -`), { code: 'EINVAL' });
       await begin();
       await host.fsOp({ op: 'write', path: `${area}/${name}`, content: String(body) });
       const data = await manifest();
@@ -61,7 +65,8 @@ export const createEphemeral = ({ host, workspace, id }) => {
       const runs = await Promise.all(files.map((name) => host.bash(`env -u NODE_TEST_CONTEXT node --test --test-reporter=tap ${quoted(`${area}/${name}`)}`).then((result) => ({ name, result }))));
       passing = new Set(runs.filter(({ result }) => result.exitCode === 0).map(({ name }) => name));
       const tests = runs.flatMap(({ name, result }) => topLevelResults(result.output).map((test) => ({ ...test, file: name })));
-      return { ok: passing.size === files.length, passing: [...passing].sort(), pass: tests.filter((test) => test.ok).length, fail: tests.filter((test) => !test.ok).length, tests };
+      const failures = runs.filter(({ name }) => !passing.has(name)).map(({ name, result }) => ({ file: name, exitCode: result.exitCode, output: String(result.output).slice(-FAILURE_CHARS) }));
+      return { ok: passing.size === files.length, ...(failures.length > 0 ? { error: `${failures.length} of ${files.length} test files failed: ${failures.map((failed) => failed.file).join(', ')}` } : {}), passing: [...passing].sort(), pass: tests.filter((test) => test.ok).length, fail: tests.filter((test) => !test.ok).length, tests, ...(failures.length > 0 ? { failures } : {}) };
     },
     async clean() {
       const { keep } = await manifest();
@@ -71,6 +76,7 @@ export const createEphemeral = ({ host, workspace, id }) => {
         await host.fsOp({ op: 'remove', path: `${area}/${name}` });
         removed.push(name);
       }
+      cleaned = true;
       return removed;
     },
     async settle() {

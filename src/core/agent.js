@@ -30,7 +30,7 @@ const hostOf = (baseUrl) => { try { return new URL(baseUrl).host; } catch { retu
 const providerOptions = (settings, model) => ({
   apiKey: settings.apiKey,
   model: { id: model || settings.model || undefined, effort: settings.effort },
-  provider: { name: settings.providerName || hostOf(settings.baseUrl), baseUrl: settings.baseUrl, protocol: settings.protocol, models: settings.models, fallbacks: settings.fallbacks ?? [] },
+  provider: { name: settings.providerName || hostOf(settings.baseUrl), baseUrl: settings.baseUrl, protocol: settings.protocol, models: settings.models, fallbacks: settings.fallbacks ?? [], ...(settings.maxTokens !== undefined ? { maxTokens: settings.maxTokens } : {}) },
 });
 
 const contextTokensOf = (usage) => (usage?.inputTokens === undefined ? undefined : usage.inputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0));
@@ -48,7 +48,7 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
   resolveProvider(settings);
   const eventRegistry = hub ? hub.registry : createSourceRegistry(eventSources);
   if (hub) for (const definition of eventSources) if (!eventRegistry.has(definition.name)) eventRegistry.register(definition);
-  const systemPrompt = scope === 'full' ? `${systemPromptFor(host)}\n\n${CAPABILITIES_PROMPT}` : systemPromptFor(host);
+  const systemPrompt = scope === 'full' ? `${systemPromptFor(host)}\n\n${CAPABILITIES_PROMPT}` : systemPromptFor({ ...host, environmentPrompt: host?.superagentEnvironmentPrompt });
   const workspace = host?.workspace ?? '/workspace';
   const record = resume === null ? null : resume === 'latest' ? await store.latest().then((entry) => (entry ? store.load(entry.id) : null)) : await store.load(resume);
   if (resume !== null && resume !== 'latest' && record === null) throw new Error(`saved session ${resume} not found; refusing a fresh start`);
@@ -145,7 +145,7 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
       contextMessages: async () => {
         const base = await instructions.contextMessages();
         const system = Array.isArray(base) ? base : (base?.system ?? []);
-        return { system: [...system, sourceInstructions(eventRegistry)], note: Array.isArray(base) ? null : (base?.note ?? null) };
+        return { system: hostTools.some((tool) => tool.name === 'events_on') ? [...system, sourceInstructions(eventRegistry)] : system, note: Array.isArray(base) ? null : (base?.note ?? null) };
       },
       afterTools: async (calls, results) => {
         await quarantineFailures(results);

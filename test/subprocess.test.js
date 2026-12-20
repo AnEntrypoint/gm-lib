@@ -1,10 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createNodeBash, createNodeHost } from '../src/node/index.js';
 import { OutputCollector, boundedText, childEnv, createProcessInspector, linuxProcessGroupHasLiveMembers, scrubbedParentEnv, spawnSubprocess } from 'gm-lib/node/subprocess';
 import { createBashTool } from '../src/core/shell-tools.js';
+import { createGmHostTools } from '../src/core/tools.js';
 
 const posix = process.platform !== 'win32';
 const linux = process.platform === 'linux';
@@ -288,4 +290,57 @@ test('the inspector sees a live process tree and a shell blocked on stdin', { sk
     await handle.done;
     await handle.waitForExit();
   }
+});
+
+test('a Bash call that times out stops only its own command, not a call running beside it', { skip: !posix }, async (t) => {
+  const host = createNodeHost({ root: process.cwd(), home: tmpdir() });
+  const tool = createBashTool(host);
+  const [slow, beside] = await Promise.allSettled([tool.execute({ command: 'sleep 5', timeout: 1 }), tool.execute({ command: 'sleep 2; echo beside-finished' })]);
+  assert.equal(slow.status, 'rejected');
+  assert.match(slow.reason.message, /TimeoutExpired/);
+  assert.equal(beside.status, 'fulfilled');
+  assert.match(beside.value, /"exit_code":0.*beside-finished/s);
+  assert.equal(createNodeHost({ root: process.cwd(), home: tmpdir(), bash: async () => ({ output: '', exitCode: 0 }) }).bashCancelsBySignal, false);
+});
+
+test('a Bash verb with no timeout is stopped at its run_code body deadline instead of running on', { skip: !posix }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gm-lib-deadline-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  const host = createNodeHost({ root: dir, home: dir });
+  const runCode = createGmHostTools(host, []).find((tool) => tool.name === 'run_code');
+  await assert.rejects(runCode.execute({ body: "return await Bash({ command: 'sleep 2; echo late > late.txt' })", deadline_ms: 800 }, {}), /deadline of 800 ms/);
+  await sleep(2500);
+  assert.equal(existsSync(join(dir, 'late.txt')), false);
+});
+
+test('scrubbedParentEnv drops git\'s GIT_CONFIG_COUNT, KEY_n and VALUE_n together, so git in a Bash call still parses its config', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gm-lib-gitenv-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const parent = { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.extraHeader', GIT_CONFIG_VALUE_0: 'Authorization: Basic c2VjcmV0', git_config_value_1: 'x' };
+  assert.deepEqual(Object.keys(scrubbedParentEnv(parent)).sort(), ['HOME', 'PATH']);
+  if (process.platform === 'win32') return;
+  const { bash } = createNodeBash({ root: dir, env: parent });
+  const result = await bash('git init -q && git status --short; echo "exit $?"');
+  assert.equal(result.output.trim(), 'exit 0');
+});
+
+test('killTree stops a descendant that left the root\'s process group, as taskkill /T does on Windows', { skip: process.platform !== 'linux' }, async () => {
+  const { spawn } = await import('node:child_process');
+  const { killTree } = await import('../src/node/process-tree.js');
+  const root = spawn('bash', ['-c', 'setsid sleep 60 & echo $!; wait'], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  const escaped = await new Promise((resolve) => root.stdout.once('data', (chunk) => resolve(Number(String(chunk).trim()))));
+  const alive = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const group = (pid) => Number(readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1].split(' ')[2]);
+  assert.ok(await until(() => group(escaped) === escaped), 'the child never left the root group');
+  killTree(root.pid);
+  const stopped = await until(() => !alive(escaped) || readFileSync(`/proc/${escaped}/stat`, 'utf8').split(') ')[1]?.startsWith('Z'), 3000).catch(() => false);
+  if (!stopped && alive(escaped)) process.kill(escaped, 'SIGKILL');
+  assert.ok(stopped, 'the setsid child outlived killTree');
 });

@@ -33,17 +33,44 @@ gm works in any directory. A directory with no git repository is fine: the runti
 
 `auto` is the default. It lists the models the key can call and uses the strongest one that offers tools. A key with no credit gets free models only. Set a model with `-m` or `GM_MODEL`, for example `-m vendor/model-name`. Model ids that end in `:free` on OpenRouter cost nothing. Set `GM_FALLBACK_MODELS` to a comma-separated list to try the next model when one is refused.
 
+## Another provider
+
+OpenRouter is the default. Any OpenAI-compatible endpoint (`/chat/completions` with streaming) or an Anthropic Messages endpoint works through the same settings, from the environment or an `--env-file`:
+
+| Setting | Meaning |
+| --- | --- |
+| `GM_BASE_URL` (or `--base-url`) | the API root, for example `https://api.example.com/v1`; https, or http on localhost |
+| `GM_API_KEY` | sent as `Authorization: Bearer` (`x-api-key` for Anthropic); `OPENROUTER_API_KEY` is read when it is unset |
+| `GM_MODEL` (or `-m`) | the model id as the provider spells it; `auto` needs a `/models` list |
+| `GM_PROVIDER` | the name errors and `gm check` show; defaults to the base URL's host (`openrouter` for OpenRouter) |
+| `GM_PROTOCOL` | `openai-chat-completions` (default) or `anthropic-messages` |
+| `GM_EFFORT` | `low`, `medium`, `high` or `xhigh`, sent as `reasoning_effort`; unset sends none |
+| `GM_MAX_TOKENS` | the most tokens one reply may use, reasoning included, sent as `max_tokens` with either protocol; default 16384. A provider that caps a model lower answers HTTP 400, and the error says to set this |
+
+```console
+$ cat provider.env
+GM_BASE_URL=https://api.example.com/v1
+GM_API_KEY=...
+GM_MODEL=vendor/model-name
+$ gm check --env-file provider.env
+gm ready: api.example.com/vendor/model-name (openai-chat-completions); key set; ...
+$ gm -p --scope full --env-file provider.env "summarize this directory"
+```
+
+Every request streams (`stream: true`), so a model that only answers streamed requests works, and a provider's refusal is shown with its own message, for example `api.example.com answered HTTP 402: ...`.
+
 ## How a session works
 
 - With `--scope full` the model is offered one tool, `run_code`. Every other tool is a verb inside it: `await read_file({ path: 'src/index.js' })`, `await Bash({ command: 'npm test' })`. `--surface all` offers each tool at top level instead.
-- The permission mode decides what asks first: `yolo` (default) runs everything, `auto` asks before shell and code, `ask` also asks before writes.
+- Inside `run_code` a host verb (`fs_*`, `row_*`, `tdd_*`, `process_info`, `verify_claim`) never throws: it resolves to `{ ok: true, ...fields }`, or `{ ok: false, code, error }`. A tool verb (`Bash`, `read_file`, `edit_file`, ...) resolves to its result text and throws when the tool fails; `Bash`'s text is JSON with `state` (`completed`, `failed` for a nonzero exit, `stopped` at a timeout) and `exit_code`. `read_file({ path, raw: true })` resolves to the file's exact text, without line numbers.
+- The permission mode decides what asks first: `yolo` (default) runs everything, `auto` asks before shell and code and before the superagent root's `instruct` (a peer runs shell and code), `ask` also asks before writes and before `start` and `stop`. Questions are asked one at a time. `gm -p` cannot ask, so a gated call is denied, and when any call was denied it names them on stderr and exits 77.
 - Each turn is saved. `gm -c` continues the latest session in this directory, `gm -r <id>` continues a named one, `gm sessions` lists them. Sessions are kept under `~/.gm/projects/`.
 - Subagents (`Agent`) take a coder, explore or plan profile, and report back to the main session.
 
 ## What every run does on its own
 
 - **Rows.** A turn cannot finish while a row it opened is still open. `row_add({ text })` opens one and `row_done({ id })` closes it; the refusal names each open row.
-- **Test area.** `tdd_begin`, `tdd_add({ name, body, keep })`, `tdd_run` and `tdd_clean` work in `work/ephemeral/<run>/`, which is added to `.gitignore`. A turn cannot finish while an unmarked file is left there, and the refusal names it.
+- **Test area.** `tdd_begin`, `tdd_add({ name, body, keep })`, `tdd_run` and `tdd_clean` work in `.gm-ephemeral-<run>/` in the project root, which is added to `.gitignore` as `.gm-ephemeral-*/`. It is a hidden folder, so a bare `node --test` does not run its files. `tdd_run` names each failing file with the tail of its output. A test imports project code as `../<path>`, as one in `test/` does, and a kept test that passed moves into `test/` unchanged at finish. A turn cannot finish while an unmarked file is left there, and the refusal names it; files written in the area never need the changed-file check.
 - **Verified.** A changed file must be checked after its last write, or the turn cannot finish and the refusal names it and says how to clear it. By default (`readback`) either a successful read of that file after its last write (`read_file`, `fs_read`) or any Bash call that succeeds (exit 0) or a passing test run after it counts; a removal needs no check. So a note or a config file with nothing to run costs one read, not three refusals. `--verification run` (the Node CLI), `verification: 'run'` (`createGmSession` option) or `host.verification = 'run'` restores the strict rule where a read does not count; a host with no Bash tool falls back to `readback`. `off` never blocks a finish on a changed file. After 3 refusals the turn ends and the log records `finish-forced`.
 - **Orphans.** When the run ends, any process its Bash calls left running is stopped by its pid, and the stop is logged.
 - **Audit prompt.** Every session runs under the audit prompt; `host.auditor = false` turns it off.
@@ -53,8 +80,8 @@ gm works in any directory. A directory with no git repository is fine: the runti
 
 ## Gate and dispatch
 
-- `gm gate run <label> -- <command>` runs a command as a ticket. The label starts with the project's folder name. A label that already passed on the same tree prints `CACHED` and runs nothing. `--detach`, `gm gate wait`, `gm gate stop`, `gm gate list` and `gm gate history` manage detached tickets, and `GM_GATE_SLOTS` bounds how many run at once.
-- `gm superagent` dispatches peer folders, each with its own saved session: `start`, `instruct`, `status`, `journal`, `stop`, `cycle`, `watch`, `house`. A peer whose saved session is missing is refused, never restarted fresh. `gm --scope superagent` gives the root agent only those tools.
+- `gm gate run <label> -- <command>` runs a command as a ticket. The label starts with the project's folder name. A label that already passed with the same command, in the same project folder, on the same tree (the commit plus any uncommitted or untracked changes) prints `CACHED` and runs nothing; outside git, with no `--tree`, nothing is cached. `--detach`, `gm gate wait` (which prints the ticket's output, then `<id> <status> <exit>`), `gm gate stop`, `gm gate list` and `gm gate history` (both with a header line and each ticket's id) manage tickets, foreground or detached; `gm gate --help` prints the usage, and `GM_GATE_SLOTS` bounds how many run at once.
+- `gm superagent` dispatches peer folders, each with its own saved session: `start`, `instruct`, `status`, `journal`, `stop`, `cycle`, `watch`, `house`. A peer whose saved session is missing is refused, never restarted fresh. The root agent (`gm`, `gm -p`, the default `--scope superagent`) is offered seven tools, `list_projects`, `start`, `status`, `instruct`, `journal`, `stop` and `cycle`, and no shell or file tool: it does every file, git and gate step through a peer, and its rules and environment prompt say so. Instructs to different peers in one step run at the same time.
 
 ## Using it from Node
 

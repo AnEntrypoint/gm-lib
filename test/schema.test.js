@@ -171,7 +171,7 @@ test('gm tool schemas render as Python stubs', () => {
   const sdk = renderToolsSdkPy(corpus());
   assert.match(sdk, /^## Writing code for run_code/);
   assert.match(sdk, /```python\nfrom typing import Any, Literal, NotRequired, Protocol, TypedDict\n\nclass ToolCallError\(Exception\):\n    toolName: str\n/);
-  assert.match(sdk, /class EditFileArgs\(TypedDict\):\n    # Relative to the workspace, or absolute\.\n    path: str\n    # The exact text to replace\.\n    old_string: NotRequired\[str\]/);
+  assert.match(sdk, /class EditFileArgs\(TypedDict\):\n    # Relative to the workspace, or absolute\.\n    path: str\n    # The exact text to replace\.\n    old_string: str\n    # The replacement text\.\n    new_string: str\n/);
   assert.match(sdk, /    mode: NotRequired\[Literal\["matches", "count"\]\]/);
   assert.match(sdk, /async def write_file\(self, args: WriteFileArgs\) -> str:/);
   assert.match(sdk, /async def AskUserQuestion\(self, args: Any\) -> str:/);

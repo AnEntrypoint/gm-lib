@@ -66,9 +66,10 @@ export const parseArgs = (argv) => {
 };
 
 const readStdin = async (stdin) => {
+  const decoder = new TextDecoder();
   let text = '';
-  for await (const chunk of stdin) text += chunk;
-  return text;
+  for await (const chunk of stdin) text += typeof chunk === 'string' ? chunk : decoder.decode(chunk, { stream: true });
+  return text + decoder.decode();
 };
 
 export const main = async (argv = process.argv.slice(2), { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr, env = process.env } = {}) => {

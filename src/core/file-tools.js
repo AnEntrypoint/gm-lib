@@ -32,14 +32,22 @@ export const normalizePath = (path) => {
   return `/${out.join('/')}`;
 };
 
+const DRIVE = /^[A-Za-z]:[\\/]/;
+
+const toolRoot = (root) => DRIVE.test(root) ? normalizePath(root.replaceAll('\\', '/')) : root;
+
 export const absolutePath = (path, root = WORKSPACE) => {
   const text = String(path ?? '').trim();
-  return normalizePath(text.startsWith('/') ? text : `${root}/${text}`);
+  const base = toolRoot(root);
+  if (base !== root && DRIVE.test(text)) return normalizePath(text.replaceAll('\\', '/'));
+  return normalizePath(text.startsWith('/') ? text : `${base}/${text}`);
 };
 
 export const shownPath = (absolute, root = WORKSPACE) => {
-  if (absolute === root) return '.';
-  return absolute.startsWith(`${root}/`) ? absolute.slice(root.length + 1) : absolute;
+  const base = toolRoot(root);
+  const path = base !== root && DRIVE.test(absolute) ? normalizePath(absolute.replaceAll('\\', '/')) : absolute;
+  if (path === base) return '.';
+  return path.startsWith(`${base}/`) ? path.slice(base.length + 1) : absolute;
 };
 
 export const pathsFor = (root = WORKSPACE) => ({ absolutePath: (path) => absolutePath(path, root), shownPath: (absolute) => shownPath(absolute, root) });
@@ -64,7 +72,7 @@ const hashText = (text) => {
 const errorKind = (error) => {
   const message = String(error?.message ?? error);
   if (/^ENOENT|no such file/i.test(message)) return 'FileNotFound';
-  if (/^EISDIR/.test(message)) return 'IsDir';
+  if (/^EISDIR|^ENOTREG/.test(message)) return 'IsDir';
   if (/^EACCES|^EPERM/.test(message)) return 'AccessDenied';
   if (/^E2BIG/.test(message)) return 'FileTooBig';
   return 'Unexpected';
@@ -92,6 +100,21 @@ const redactEnvLine = (line) => {
 };
 
 const redactEnv = (text) => text.split('\n').map(redactEnvLine).join('\n');
+
+const pathQueues = new WeakMap();
+
+const serialFor = (host) => {
+  if (!pathQueues.has(host)) pathQueues.set(host, new Map());
+  const queues = pathQueues.get(host);
+  return (key, work) => {
+    const next = (queues.get(key) ?? Promise.resolve()).catch(() => {}).then(work);
+    queues.set(key, next);
+    next.catch(() => {}).finally(() => {
+      if (queues.get(key) === next) queues.delete(key);
+    });
+    return next;
+  };
+};
 
 const makeOp = (host) => async (payload) => {
   if (typeof host.fsOp !== 'function') throw new Error(UNAVAILABLE('file access'));
@@ -169,7 +192,7 @@ const sentinel = ({ shown, total, last, startLine, linesCut, snapshotFull }) => 
   return `${text}.]\n`;
 };
 
-const READ_FIELDS = ['path', 'start_line', 'line_count', 'line_offset', 'column_offset', 'n_lines', 'max_chars', 'force'];
+const READ_FIELDS = ['path', 'start_line', 'line_count', 'line_offset', 'column_offset', 'n_lines', 'max_chars', 'force', 'raw'];
 
 const decodeRead = (input) => {
   const args = decodeArgs('read_file', input, READ_FIELDS);
@@ -202,6 +225,9 @@ const decodeRead = (input) => {
     if (typeof args.raw('force') !== 'boolean') failure('read_file field "force" must be a boolean');
     view.force = args.raw('force');
   }
+  view.raw = args.optionalBool('raw') === true;
+  view.ranged = start !== null || args.raw('line_offset') !== undefined || view.explicitCount;
+  if (view.raw && (args.has('column_offset') || maxChars !== null)) failure('read_file raw takes start_line, line_offset and line_count, not column_offset or max_chars');
   const trimmed = path.trim();
   if (trimmed === '') failure('read_file field "path" must not be empty');
   return { path: trimmed, view };
@@ -216,16 +242,17 @@ const rangeKey = (view) => JSON.stringify([view.startLine, view.tail, view.colum
 
 const readTool = (host, op, tracker) => ({
   name: 'read_file',
-  description: 'Read a text file as numbered lines, or view an image file (PNG, JPEG, GIF, WebP). For part of a large file, pass start_line (or line_offset, negative to read from the end) and line_count (or n_lines).',
+  description: 'Read a text file as numbered lines, or view an image file (PNG, JPEG, GIF, WebP). For part of a large file, pass start_line (or line_offset, negative to read from the end) and line_count (or n_lines). raw: true returns the exact text with no line numbers, for code to process.',
   inputSchema: object({
     path: { type: 'string', description: PATH_DESCRIPTION },
     start_line: { type: 'integer', description: '1-based first line.' },
     line_count: { type: 'integer', description: 'Number of lines to read.' },
     line_offset: { type: 'integer', description: '1-based first line. A negative value reads from the end, so -100 reads the last 100 lines. Cannot be combined with start_line.' },
-    column_offset: { type: 'integer', description: 'Zero-based byte offset within the first line of a forward read, excluding the line number. A cut line names the value that continues it.' },
+    column_offset: { type: 'integer', description: 'Zero-based byte offset into the text of the first line of a forward read (the line number shown before it is not counted). A line longer than the read allows ends with "(line truncated; pass start_line=N, column_offset=M to continue it)", giving the values for the next read.' },
     n_lines: { type: 'integer', description: 'Number of lines to read. Same as line_count.' },
     max_chars: { type: 'integer', description: 'Maximum characters in the returned text, including line numbers. Capped at the default limit.' },
     force: { type: 'boolean', description: 'Read the file again even when it is unchanged since your last read of the same range. Defaults to false.' },
+    raw: { type: 'boolean', description: 'Return the exact text of the file (or of the lines chosen by start_line, line_offset and line_count) with no line numbers, header or wrapper, for a run_code body to process; never answered with the unchanged note. Defaults to false.' },
   }, ['path']),
   idempotent: true,
   execute: async (input, context) => {
@@ -240,6 +267,15 @@ const readTool = (host, op, tracker) => ({
       failure(readFailure(error, absolute));
     }
     const rel = shownPath(absolute);
+    if (view.raw) {
+      if (file.binary) failure(`read_file raw: ${rel} is binary or not UTF-8; read its bytes with fs_read`);
+      if (file.capped) failure(`read_file raw: ${rel} is ${file.size} bytes, more than read_file reads (10 MiB); read it in parts without raw, or with Bash`);
+      const text = isSensitiveEnv(absolute) ? redactEnv(file.text) : file.text;
+      if (!view.ranged) return text;
+      const lines = text.split('\n');
+      const first = view.tail !== null ? Math.max(0, lines.length - (text.endsWith('\n') ? 1 : 0) - view.tail) : view.startLine - 1;
+      return lines.slice(first, view.explicitCount ? first + view.lineCount : undefined).join('\n');
+    }
     if (file.binary) return `<path>${rel}</path>\n<content>binary or non-utf8 file omitted (${file.size} bytes)</content>`;
     const snapshotFull = !file.capped;
     const hash = hashText(file.text);
@@ -281,7 +317,7 @@ const readTool = (host, op, tracker) => ({
 
 const WRITE_FIELDS = ['path', 'content', 'mode'];
 
-const writeTool = (host, op) => ({
+const writeTool = (host, op, serial) => ({
   name: 'write_file',
   description: 'Create a file, or overwrite one, with the complete content given. mode=append adds content to the end of the file instead.',
   inputSchema: object({
@@ -299,7 +335,7 @@ const writeTool = (host, op) => ({
     if (byteLength(content) > PREPARATION_LIMIT) failure('write_file failed: content exceeds the 4 MiB preparation limit');
     let result;
     try {
-      result = await op({ op: 'write', path, content, append: mode === 'append' });
+      result = await serial(absolutePath(path), () => op({ op: 'write', path, content, append: mode === 'append' }));
     } catch (error) {
       if (error?.message === UNAVAILABLE('file access')) throw error;
       failure(`write_file failed: ${String(error?.message ?? error)}`);
@@ -333,6 +369,13 @@ export const applyEdit = (text, { oldString, newString, replaceAll = false }) =>
       found = occurrences(text, needle);
     }
   }
+  const crlfOnly = text.includes('\r\n') && !/(^|[^\r])\n/.test(text);
+  const crlf = (value) => value.replace(/\r?\n/g, '\r\n');
+  if (found === 0 && crlfOnly && needle.includes('\n') && occurrences(text, crlf(needle)) > 0) {
+    needle = crlf(needle);
+    found = occurrences(text, needle);
+  }
+  if (crlfOnly) replacement = crlf(replacement);
   if (found === 0) failure('edit_file failed: old_string not found in file. Re-read the file to see its current contents; if the change is already applied, do not retry this edit.');
   if (found > 1 && !replaceAll) failure(`edit_file failed: old_string is not unique (found ${found} occurrences), provide more context`);
   return replaceAll ? text.split(needle).join(replacement) : text.replace(needle, () => replacement);
@@ -342,7 +385,7 @@ const EDIT_ALIASES = { old: 'old_string', new: 'new_string', replaceAll: 'replac
 
 const editAliases = (input) => (input !== null && typeof input === 'object' && !Array.isArray(input) ? Object.fromEntries(Object.entries(input).map(([key, value]) => [EDIT_ALIASES[key] ?? key, value])) : input);
 
-const editTool = (host, op) => ({
+const editTool = (host, op, serial) => ({
   name: 'edit_file',
   description: 'Replace old_string with new_string in an existing file. old_string must match the file exactly, including whitespace, and appear exactly once unless replace_all is true, which replaces every occurrence.',
   inputSchema: object({
@@ -350,7 +393,8 @@ const editTool = (host, op) => ({
     old_string: { type: 'string', description: 'The exact text to replace.' },
     new_string: { type: 'string', description: 'The replacement text.' },
     replace_all: { type: 'boolean', description: 'Set true only when every occurrence of old_string should be replaced. Defaults to false.' },
-  }, ['path']),
+  }, ['path', 'old_string', 'new_string']),
+  aliases: EDIT_ALIASES,
   idempotent: false,
   execute: async (input) => {
     const { absolutePath, shownPath } = pathsFor(host.workspace);
@@ -362,22 +406,24 @@ const editTool = (host, op) => ({
     if (oldString === newString) failure('edit_file failed: old_string and new_string are identical');
     if (byteLength(oldString) > PREPARATION_LIMIT) failure('edit_file failed: old_string exceeds the 4 MiB preparation limit');
     if (byteLength(newString) > PREPARATION_LIMIT) failure('edit_file failed: new_string exceeds the 4 MiB preparation limit');
-    let file;
-    try {
-      file = await op({ op: 'read', path, maxBytes: 16 * 1024 * 1024 });
-    } catch (error) {
-      if (error?.message === UNAVAILABLE('file access')) throw error;
-      const kind = errorKind(error);
-      if (kind === 'FileTooBig') failure('file mutation preparation failed: the file is larger than the 16 MiB limit for edit_file and write_file; make the change with a shell command instead');
-      if (kind === 'IsDir') failure('file mutation preparation failed: target is not a regular file');
-      failure('file mutation preparation failed: approved filesystem identity changed');
-    }
-    if (file.binary) failure('file mutation preparation failed: target is not a regular file');
-    const next = applyEdit(file.text, { oldString, newString, replaceAll });
-    const bytes = byteLength(next);
-    if (bytes > 16 * 1024 * 1024) failure('edit_file failed: the edit would make the file larger than the 16 MiB limit for edit_file; make the change with a shell command instead');
-    const result = await op({ op: 'write', path, content: next });
-    return `edited ${shownPath(result.path)} (${result.bytes} bytes)`;
+    return serial(absolutePath(path), async () => {
+      let file;
+      try {
+        file = await op({ op: 'read', path, maxBytes: 16 * 1024 * 1024 });
+      } catch (error) {
+        if (error?.message === UNAVAILABLE('file access')) throw error;
+        const kind = errorKind(error);
+        if (kind === 'FileTooBig') failure('file mutation preparation failed: the file is larger than the 16 MiB limit for edit_file and write_file; make the change with a shell command instead');
+        if (kind === 'IsDir') failure('file mutation preparation failed: target is not a regular file');
+        failure('file mutation preparation failed: approved filesystem identity changed');
+      }
+      if (file.binary) failure('file mutation preparation failed: target is not a regular file');
+      const next = applyEdit(file.text, { oldString, newString, replaceAll });
+      const bytes = byteLength(next);
+      if (bytes > 16 * 1024 * 1024) failure('edit_file failed: the edit would make the file larger than the 16 MiB limit for edit_file; make the change with a shell command instead');
+      const result = await op({ op: 'write', path, content: next });
+      return `edited ${shownPath(result.path)} (${result.bytes} bytes)`;
+    });
   },
 });
 
@@ -724,5 +770,6 @@ const grepTool = (host, op) => ({
 export const createFileTools = (host) => {
   const op = makeOp(host);
   const tracker = new Map();
-  return [readTool(host, op, tracker), globTool(host, op), grepTool(host, op), editTool(host, op), writeTool(host, op)];
+  const serial = serialFor(host);
+  return [readTool(host, op, tracker), globTool(host, op), grepTool(host, op), editTool(host, op, serial), writeTool(host, op, serial)];
 };

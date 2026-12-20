@@ -64,8 +64,10 @@ export const createNodeTerminal = ({ input = process.stdin, output = process.std
       }
     }
   };
+  const decoder = new TextDecoder();
   const onData = (chunk) => {
-    const data = chunk.toString('utf8');
+    const data = typeof chunk === 'string' ? chunk : decoder.decode(chunk, { stream: true });
+    if (data === '') return;
     if (pending) answerKey(data);
     else feedGmTui(data);
   };

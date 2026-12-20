@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { createServer } from 'node:http';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
@@ -10,7 +11,7 @@ import { createGmSession } from '../src/index.js';
 import { createNodeHost, nodeSessionDir } from '../src/node/index.js';
 import { createSuperagent, createSuperagentTools } from '../src/node/superagent.js';
 import { PEER_NAME, SUPERAGENT_TOOLS, createSuperagentTools as portableTools } from '../src/index.js';
-import { fakeSettings, scriptedProvider, startProviderServer } from '../src/testing/fake-provider.js';
+import { fakeSettings, scriptedProvider, sseFor, startProviderServer } from '../src/testing/fake-provider.js';
 
 const run = promisify(execFile);
 const BIN = fileURLToPath(new URL('../bin/gm.js', import.meta.url));
@@ -55,6 +56,9 @@ test('a peer keeps its conversation across turns, and a lost saved session is re
   assert.equal(second.stdout, 'second answer\n');
   assert.deepEqual(server.requests[1].body.messages.filter((message) => message.role === 'user').map((message) => message.content.split('\n')[0]), ['first prompt', 'second prompt']);
   assert.deepEqual(server.requests[0].body.tools.map((tool) => tool.function.name), ['run_code']);
+  const journal = (await sa(['journal', 'alpha'], env, fx.ws)).stdout.trim().split('\n').map((line) => JSON.parse(line));
+  assert.deepEqual(journal.map((entry) => entry.kind), ['start', 'instruct', 'turn', 'resume', 'instruct', 'turn']);
+  assert.deepEqual(journal.filter((entry) => entry.kind === 'instruct').map((entry) => entry.prompt), ['first prompt', 'second prompt']);
   const registry = JSON.parse(readFileSync(join(fx.home, '.gm', 'superagent', 'peers.json'), 'utf8'));
   rmSync(join(nodeSessionDir(fx.project, fx.home), `${registry.alpha.session}.json`));
   const lost = await sa(['instruct', 'alpha', 'third', 'prompt'], env, fx.ws);
@@ -183,4 +187,101 @@ test('the superagent tool table is portable: names, schemas and a backend of any
   await byName.instruct.execute({ name: 'a', prompt: 'p' });
   await byName.journal.execute({ name: 'a' });
   assert.deepEqual(calls, [['start', 'a', '/x'], ['instruct', 'a', 'p'], ['journal', 'a', 10]]);
+});
+
+test('a long peer reply keeps every multi-byte character across the pipe chunks', async (t) => {
+  const fx = fixture(t);
+  const long = '€'.repeat(50000);
+  const server = await startProviderServer([{ text: long }]);
+  t.after(() => server.close());
+  const env = { ...fx.env, GM_BASE_URL: server.url };
+  createSuperagent({ root: fx.ws, home: fx.home, env }).start('alpha', fx.project);
+  const reply = await createSuperagent({ root: fx.ws, home: fx.home, env }).instruct('alpha', 'long');
+  assert.equal(reply.exitCode, 0);
+  assert.ok(!reply.text.includes('\ufffd'));
+  assert.equal(reply.text, long);
+});
+
+test('watch and journal refuse a timeout or count that is not a whole number, and journal 0 lists nothing', async (t) => {
+  const fx = fixture(t);
+  assert.equal((await sa(['start', 'alpha', fx.project], fx.env, fx.ws)).code, 0);
+  const watch = await sa(['watch', '--timeout', 'later'], fx.env, fx.ws);
+  assert.equal(watch.code, 2);
+  assert.match(watch.stderr, /--timeout must be a whole number; got "later"/);
+  assert.equal((await sa(['journal', 'alpha', 'all'], fx.env, fx.ws)).code, 2);
+  assert.equal((await sa(['journal', 'alpha', '0'], fx.env, fx.ws)).stdout, '');
+  assert.match((await sa(['journal', 'alpha', '1'], fx.env, fx.ws)).stdout, /"kind":"start"/);
+});
+
+test('instructs that race from separate processes run one turn; the others are refused as busy', async (t) => {
+  const fx = fixture(t);
+  let hits = 0;
+  const server = createServer(async (request, response) => {
+    for await (const part of request) void part;
+    hits += 1;
+    await new Promise((done) => setTimeout(done, 800));
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    response.end(sseFor({ text: 'one turn' }, 0));
+  });
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  t.after(() => server.close());
+  const env = { ...fx.env, GM_BASE_URL: `http://127.0.0.1:${server.address().port}/v1` };
+  assert.equal((await sa(['start', 'alpha', fx.project], env, fx.ws)).code, 0);
+  const codes = (await Promise.all([1, 2, 3].map((index) => sa(['instruct', 'alpha', `prompt ${index}`], env, fx.ws)))).map((result) => result.code).sort();
+  assert.deepEqual(codes, [0, 3, 3]);
+  assert.equal(hits, 1);
+});
+
+test('house keeps a day-old ticket that is still running and its result, and prunes one whose process is gone', async (t) => {
+  const fx = fixture(t);
+  const gate = join(fx.home, '.gm', 'gate');
+  mkdirSync(join(gate, 'tickets'), { recursive: true });
+  mkdirSync(join(gate, 'results'), { recursive: true });
+  const aged = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+  for (const [id, pid] of [['proj-live-1', process.pid], ['proj-dead-1', 2147483646]]) {
+    writeFileSync(join(gate, 'tickets', `${id}.json`), JSON.stringify({ id, status: 'running', pid }));
+    writeFileSync(join(gate, 'results', `${id}.log`), 'output');
+    utimesSync(join(gate, 'tickets', `${id}.json`), aged, aged);
+    utimesSync(join(gate, 'results', `${id}.log`), aged, aged);
+  }
+  const house = JSON.parse((await sa(['house'], fx.env, fx.ws)).stdout);
+  assert.deepEqual(house.removed.sort(), ['gate result proj-dead-1.log', 'gate ticket proj-dead-1.json']);
+  assert.equal(existsSync(join(gate, 'tickets', 'proj-live-1.json')), true);
+  assert.equal(existsSync(join(gate, 'results', 'proj-live-1.log')), true);
+});
+
+test('an interrupted instruct stops the peer turn and journals it', { skip: process.platform === 'win32' && 'a signal sent to a Windows process cannot be caught' }, async (t) => {
+  const fx = fixture(t);
+  const server = createServer(async (request, response) => {
+    for await (const part of request) void part;
+    await new Promise((done) => setTimeout(done, 20000));
+    response.end();
+  });
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  t.after(() => server.close());
+  server.unref();
+  const env = { ...fx.env, GM_BASE_URL: `http://127.0.0.1:${server.address().port}/v1` };
+  assert.equal((await sa(['start', 'alpha', fx.project], env, fx.ws)).code, 0);
+  const child = spawn(process.execPath, [BIN, 'superagent', 'instruct', 'alpha', 'wait'], { cwd: fx.ws, env });
+  const exited = new Promise((done) => child.on('close', done));
+  const busy = join(fx.home, '.gm', 'superagent', 'busy', 'alpha.json');
+  while (!existsSync(busy)) await new Promise((done) => setTimeout(done, 50));
+  const { pid } = JSON.parse(readFileSync(busy, 'utf8'));
+  child.kill('SIGINT');
+  assert.notEqual(await exited, 0);
+  const kinds = (await sa(['journal', 'alpha'], env, fx.ws)).stdout.trim().split('\n').map((line) => JSON.parse(line).kind);
+  assert.deepEqual(kinds.slice(-2), ['stop', 'turn']);
+  assert.throws(() => process.kill(pid, 0));
+});
+
+test('list_projects names the workspace and the folder the project names are in, and the root is told to start a peer on its workspace for unnamed work', async (t) => {
+  const fx = fixture(t);
+  const listed = createSuperagent({ root: fx.ws, home: fx.home, env: fx.env }).list();
+  assert.deepEqual(listed, { workspace: fx.ws, projectsDir: join(fx.ws, '..'), peers: [], projects: ['alpha'] });
+  const provider = scriptedProvider([{ text: 'ready' }]);
+  const host = createNodeHost({ root: fx.ws, home: fx.home, fetch: provider.fetch, superagentTools: () => createSuperagentTools(createSuperagent({ root: fx.ws, home: fx.home, env: fx.env })) });
+  const session = await createGmSession({ host, settings: fakeSettings(), interactive: false, scope: 'superagent' });
+  t.after(() => session.close());
+  await session.prompt('hello');
+  assert.ok(provider.requests[0].body.messages[0].content.includes(`A task that names no project is about this workspace: start a peer on \`${fx.ws}\` for it.`));
 });

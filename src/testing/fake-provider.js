@@ -12,11 +12,11 @@ export const sseFor = (step, index) => {
   const parts = [];
   if (step.text) for (const piece of step.text.match(/.{1,7}/gs)) parts.push(chunk({ content: piece }));
   (step.tools ?? []).forEach((call, at) => {
-    const args = JSON.stringify(call.args ?? {});
+    const args = call.rawArgs ?? JSON.stringify(call.args ?? {});
     parts.push(chunk({ tool_calls: [{ index: at, id: call.id ?? `call_${index}_${at}`, type: 'function', function: { name: call.name, arguments: args.slice(0, 5) } }] }));
     parts.push(chunk({ tool_calls: [{ index: at, function: { arguments: args.slice(5) } }] }));
   });
-  parts.push(chunk({}, step.tools?.length ? 'tool_calls' : 'stop'));
+  parts.push(chunk({}, step.finish ?? (step.tools?.length ? 'tool_calls' : 'stop')));
   parts.push(`data: ${JSON.stringify({ choices: [], usage: step.usage ?? { prompt_tokens: 100 + index, completion_tokens: 10 } })}\n\n`);
   parts.push('data: [DONE]\n\n');
   return parts.join('');
@@ -52,6 +52,7 @@ export const startProviderServer = async (steps) => {
       response.writeHead(204, CORS);
       return response.end();
     }
+    request.setEncoding('utf8');
     let raw = '';
     for await (const part of request) raw += part;
     const reply = await provider.fetch(request.url, { body: raw, headers: request.headers });
