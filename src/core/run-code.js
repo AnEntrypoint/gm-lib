@@ -189,7 +189,7 @@ export const createRunCodeTool = (host, siblings, { hostVerbs = HOST_VERBS.map((
       const callTool = async (tool, args) => {
         if (remaining() <= 0) throw new Error('the body passed its JavaScript deadline before this call');
         let arguments_ = args ?? {};
-        if (tool.name === 'Bash' && arguments_ && typeof arguments_ === 'object' && Number.isInteger(arguments_.timeout)) arguments_ = { ...arguments_, timeout: Math.max(1, Math.min(arguments_.timeout, Math.floor(remaining() / 1000))) };
+        if (tool.name === 'Bash' && arguments_ && typeof arguments_ === 'object' && (Number.isInteger(arguments_.timeout) || (deadline !== null && arguments_.timeout === undefined))) arguments_ = { ...arguments_, timeout: Math.max(1, Math.min(arguments_.timeout ?? Infinity, Math.ceil(remaining() / 1000))) };
         return textOfResult(await tool.execute(arguments_, context));
       };
       const verbs = (args) => {

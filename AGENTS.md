@@ -38,6 +38,8 @@ Buildless to iterate, built to distribute: source runs as written under plain `n
 - `edit_file` in a file whose every line ends in CRLF: an `old_string` with LF line breaks that is not found as given is matched with CRLF breaks, and the `new_string`'s line breaks are written as CRLF, so the file keeps one line ending (models send LF; on Windows checkouts the edit used to fail as not found). A file with mixed endings is matched exactly as given. Witness: `test/file-tools.test.js`.
 - File reads are de-duplicated per session: a second `read_file` of an unchanged file returns a short "unchanged" note, so tests that read twice must read different files.
 
+- A `run_code` body with `deadline_ms` bounds every `Bash` verb it calls by the time left, rounded up to whole seconds: a given `timeout` is lowered to it and a call with no `timeout` gets it (before, an untimed command ran on after the body had already returned its deadline error, until the run's orphan stop).
+
 ## Reply shapes
 
 A run_code reply is the verb's value alone: a success is its JSON value, `console` appears only when the body printed, `console_dropped` only when lines were dropped, and `notice` only on the batch notice. A failure is `{"error": "..."}`. A host verb returns its fields without an `ok` wrapper; a failed verb returns `{ok: false, error}` and does not stop the body.

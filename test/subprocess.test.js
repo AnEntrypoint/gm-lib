@@ -1,10 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createNodeBash, createNodeHost } from '../src/node/index.js';
 import { OutputCollector, boundedText, childEnv, createProcessInspector, linuxProcessGroupHasLiveMembers, scrubbedParentEnv, spawnSubprocess } from 'gm-lib/node/subprocess';
 import { createBashTool } from '../src/core/shell-tools.js';
+import { createGmHostTools } from '../src/core/tools.js';
 
 const posix = process.platform !== 'win32';
 const linux = process.platform === 'linux';
@@ -299,4 +301,14 @@ test('a Bash call that times out stops only its own command, not a call running 
   assert.equal(beside.status, 'fulfilled');
   assert.match(beside.value, /"exit_code":0.*beside-finished/s);
   assert.equal(createNodeHost({ root: process.cwd(), home: tmpdir(), bash: async () => ({ output: '', exitCode: 0 }) }).bashCancelsBySignal, false);
+});
+
+test('a Bash verb with no timeout is stopped at its run_code body deadline instead of running on', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gm-lib-deadline-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  const host = createNodeHost({ root: dir, home: dir });
+  const runCode = createGmHostTools(host, []).find((tool) => tool.name === 'run_code');
+  await assert.rejects(runCode.execute({ body: "return await Bash({ command: 'sleep 2; echo late > late.txt' })", deadline_ms: 800 }, {}), /deadline of 800 ms/);
+  await sleep(2500);
+  assert.equal(existsSync(join(dir, 'late.txt')), false);
 });
