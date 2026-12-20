@@ -351,9 +351,30 @@ const sleep = (ms, signal) => new Promise((resolve) => {
   signal?.addEventListener('abort', settle, { once: true });
 });
 
+const abortError = (signal) => (signal.reason instanceof Error ? signal.reason : Object.assign(new Error('the model request was aborted'), { name: 'AbortError' }));
+
 const throwIfAborted = (signal) => {
-  if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : Object.assign(new Error('the model request was aborted'), { name: 'AbortError' });
+  if (signal?.aborted) throw abortError(signal);
 };
+
+const untilAborted = (promise, signal, onAbort) => (signal ? new Promise((resolve, reject) => {
+  const abort = () => {
+    onAbort();
+    reject(abortError(signal));
+  };
+  if (signal.aborted) {
+    abort();
+    return;
+  }
+  signal.addEventListener('abort', abort, { once: true });
+  promise.then((value) => {
+    signal.removeEventListener('abort', abort);
+    resolve(value);
+  }, (error) => {
+    signal.removeEventListener('abort', abort);
+    reject(error);
+  });
+}) : promise);
 
 const budgets = new Map();
 const chosenByEndpoint = new Map();
@@ -433,7 +454,7 @@ const discoverModels = async ({ provider, apiKey, transport, onEvent, signal }) 
 const rankedModels = (options) => {
   const key = options.provider.endpoint + '|' + options.apiKey;
   if (!chosenByEndpoint.has(key)) {
-    const pending = discoverModels({ ...options, signal: undefined });
+    const pending = discoverModels(options);
     chosenByEndpoint.set(key, pending);
     pending.catch(() => chosenByEndpoint.delete(key));
   }
@@ -540,7 +561,15 @@ const attemptModel = async ({ provider, apiKey, system, messages, tools, effort,
 };
 
 export const callModel = async ({ provider, apiKey, system, messages, tools, effort, fetch: transport = globalThis.fetch.bind(globalThis), signal, onDelta = () => {}, onEvent = () => {} }) => {
-  const chosen = provider.model === 'auto' ? await rankedModels({ provider, apiKey, transport, onEvent, signal }) : [provider.model];
+  const discoveryKey = provider.endpoint + '|' + apiKey;
+  let discovery = null;
+  if (provider.model === 'auto') {
+    discovery = rankedModels({ provider, apiKey, transport, onEvent });
+    discovery.catch(() => {});
+  }
+  const chosen = discovery ? await untilAborted(discovery, signal, () => {
+    if (chosenByEndpoint.get(discoveryKey) === discovery) chosenByEndpoint.delete(discoveryKey);
+  }) : [provider.model];
   const candidates = [...new Set([...chosen, ...(provider.fallbacks ?? [])])];
   let failure = null;
   for (let index = 0; index < candidates.length; index++) {
@@ -550,6 +579,6 @@ export const callModel = async ({ provider, apiKey, system, messages, tools, eff
     failure = outcome.failure;
     if (index + 1 < candidates.length) onEvent({ type: 'transport.fallback', from: current.model, to: candidates[index + 1], reason: failure.message, timestamp: performance.now() });
   }
-  if (provider.model === 'auto') chosenByEndpoint.delete(provider.endpoint + '|' + apiKey);
+  if (provider.model === 'auto') chosenByEndpoint.delete(discoveryKey);
   throw failure ?? new Error('the model request failed');
 };

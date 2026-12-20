@@ -102,3 +102,28 @@ test('the stream parser splits events on any line ending, in any chunking, and k
     assert.equal(result.text, 'ABΩ', `chunks of ${size} bytes`);
   }
 });
+
+test('a cancel during auto model discovery ends the call at once, and the next call discovers again', async () => {
+  const chat = scriptedProvider([{ text: 'after' }]);
+  const hits = { key: 0 };
+  let hang = true;
+  const fetch = async (url, init) => {
+    if (String(url).endsWith('/key')) {
+      hits.key += 1;
+      if (hang) return new Promise(() => {});
+      return Response.json({ data: { limit_remaining: 10 } });
+    }
+    if (String(url).endsWith('/models')) return Response.json({ data: [{ id: 'vendor/model-a', pricing: { prompt: '1', completion: '1' }, supported_parameters: ['tools'] }] });
+    return chat.fetch(url, init);
+  };
+  const provider = resolveProvider(fakeSettings({ model: 'auto', baseUrl: 'https://stuck-discovery.invalid/v1' }));
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), 50);
+  const started = Date.now();
+  await assert.rejects(callModel({ provider, apiKey: 'stuck-discovery', system: '', messages: message, tools: [], fetch, signal: controller.signal }), { name: 'AbortError' });
+  assert.ok(Date.now() - started < 2000);
+  hang = false;
+  const result = await callModel({ provider, apiKey: 'stuck-discovery', system: '', messages: message, tools: [], fetch });
+  assert.equal(result.text, 'after');
+  assert.equal(hits.key, 2);
+});
