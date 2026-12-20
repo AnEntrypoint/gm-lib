@@ -82,7 +82,7 @@ test('a kept test that imports project code root-relative from the test area sti
   await run.finish('settled');
   const moved = join(root, 'test', 'two.test.mjs');
   assert.match(readFileSync(moved, 'utf8'), /from '\.\.\/src\/two\.js';\nconst dynamic = await import\("\.\.\/src\/two\.js"\)/);
-  assert.equal((await host.bash(`env -u NODE_TEST_CONTEXT node --test ${moved}`)).exitCode, 0);
+  assert.equal((await host.bash(`env -u NODE_TEST_CONTEXT node --test '${moved.replaceAll('\\', '/')}'`)).exitCode, 0);
   const runDir = join(host.sessionDir, 'runs');
   const settle = readdirSync(runDir).flatMap((file) => readFileSync(join(runDir, file), 'utf8').trim().split('\n').map((line) => JSON.parse(line))).find((event) => event.kind === 'settle');
   assert.deepEqual(settle.rewritten, [moved]);
