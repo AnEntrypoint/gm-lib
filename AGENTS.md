@@ -44,7 +44,7 @@ Buildless to iterate, built to distribute: source runs as written under plain `n
 
 ## Reply shapes
 
-A run_code reply is the verb's value alone: a success is its JSON value, `console` appears only when the body printed, `console_dropped` only when lines were dropped, and `notice` only on the batch notice. A failure is `{"error": "..."}`. A host verb returns its fields without an `ok` wrapper; a failed verb returns `{ok: false, error}` and does not stop the body.
+A run_code reply is the verb's value alone: a success is its JSON value, `console` appears only when the body printed, `console_dropped` only when lines were dropped, and `notice` only on the batch notice. A failure is `{"error": "..."}`. A host verb returns its fields without an `ok` wrapper; a failed host verb returns `{ok: false, error}` and does not stop the body. A tool verb (`Bash`, `read_file`, `edit_file`, ...) resolves to its result text, and a failed one (`Bash`: a nonzero exit) rejects with an Error whose message is that text. The `run_code` description says so, and names `mcp__<server>__<tool>` verbs only when one is offered; before, it said neither, and real models spent a body probing the shape (`res.exit_code` came back undefined, a rejected `Bash` was read through `Object.getOwnPropertyNames`).
 
 Sizes in characters of the reply text, measured by calling the run_code tool directly on the Node host (before: the nested `{ok, value: {ok, ...}, console, console_dropped}` envelope; after: the value alone):
 

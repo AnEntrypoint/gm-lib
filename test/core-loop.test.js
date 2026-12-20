@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createGmEngine, createGmSession, defineTool } from '../src/index.js';
+import { createGmEngine, createGmSession, createRunCodeTool, defineTool } from '../src/index.js';
 import { createNodeHost } from '../src/node/index.js';
 import { fakeSettings, scriptedProvider, toolMessages } from '../src/testing/fake-provider.js';
 
@@ -285,4 +285,21 @@ test('text the afterTools hook adds to a result made of content blocks becomes o
   for await (const event of turn) void event;
   await turn.result;
   assert.deepEqual(toolMessages(provider.requests[1].body)[0].content, [{ type: 'text', text: 'caption' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }, { type: 'text', text: 'scoped rule' }]);
+});
+
+test('the run_code description states how tool and host verbs resolve and fail, and names MCP verbs only when there are some', async (t) => {
+  const { root } = workspace(t);
+  const host = createNodeHost({ root });
+  const failing = defineTool('Bash', 'run', { command: { type: 'string' } }, ['command'], async () => {
+    throw new Error('{"state":"completed","exit_code":2,"output_delta":"no such file\\n"}');
+  });
+  const plain = createRunCodeTool(host, () => [failing]);
+  assert.match(plain.description, /kind tool resolves to its result text/);
+  assert.match(plain.description, /rejects with an Error whose message is that text/);
+  assert.match(plain.description, /kind host resolves to its value and reports a failure as \{ ok: false, error \}/);
+  assert.ok(!plain.description.includes('mcp__'));
+  const result = JSON.parse(await plain.execute({ body: "const settled = await Promise.allSettled([Bash({ command: 'ls /nope' })]); const missing = await fs_stat({ path: 'nope.txt' }); return { reason: JSON.parse(settled[0].reason.message).exit_code, missing: missing.ok, kinds: [(await verbs({ name: 'Bash' })).kind, (await verbs({ name: 'fs_stat' })).kind] };" }, {}));
+  assert.deepEqual(result, { reason: 2, missing: false, kinds: ['tool', 'host'] });
+  const withMcp = createRunCodeTool(host, () => [failing, defineTool('mcp__docs__search', 'search', {}, [], async () => 'hit')]);
+  assert.match(withMcp.description, /MCP tools are verbs named mcp__<server>__<tool>\. Verbs: Bash, mcp__docs__search,/);
 });
