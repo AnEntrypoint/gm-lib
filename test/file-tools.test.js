@@ -33,7 +33,7 @@ test('a named pipe in the workspace is refused or skipped instead of blocking th
 test('edit_file matches a multi-line old_string in a CRLF file and keeps the file CRLF', async (t) => {
   const { dir, tools } = workspace(t);
   writeFileSync(join(dir, 'crlf.txt'), 'one\r\ntwo\r\nthree\r\n');
-  assert.match(await tools.edit_file.execute({ path: 'crlf.txt', old_string: 'one\ntwo', new_string: 'uno\ndos\nmas' }), /edited crlf\.txt/);
+  assert.match(await tools.edit_file.execute({ path: 'crlf.txt', old_string: 'one\ntwo', new_string: 'uno\ndos\nmas' }), /edited \S*crlf\.txt /);
   assert.equal(nodeFs.readFileSync(join(dir, 'crlf.txt'), 'utf8'), 'uno\r\ndos\r\nmas\r\nthree\r\n');
   await tools.edit_file.execute({ path: 'crlf.txt', old_string: 'three', new_string: 'tres\nfin' });
   assert.equal(nodeFs.readFileSync(join(dir, 'crlf.txt'), 'utf8'), 'uno\r\ndos\r\nmas\r\ntres\r\nfin\r\n');

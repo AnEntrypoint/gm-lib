@@ -95,8 +95,12 @@ test('gm -p keeps a character of a piped prompt whose bytes arrive in two chunks
   const sink = { write: (text) => out.push(String(text)), isTTY: false };
   const cwd = process.cwd();
   process.chdir(dir);
-  t.after(() => process.chdir(cwd));
-  const code = await main(['--base-url', server.url, '-m', 'fake/model', '--surface', 'all', '--scope', 'full', '-p'], { stdin, stdout: sink, stderr: sink, env: { PATH: process.env.PATH, HOME: dir, USERPROFILE: dir, GM_API_KEY: 'k' } });
+  let code;
+  try {
+    code = await main(['--base-url', server.url, '-m', 'fake/model', '--surface', 'all', '--scope', 'full', '-p'], { stdin, stdout: sink, stderr: sink, env: { PATH: process.env.PATH, HOME: dir, USERPROFILE: dir, GM_API_KEY: 'k' } });
+  } finally {
+    process.chdir(cwd);
+  }
   assert.equal(code, 0, out.join(''));
   assert.equal(server.requests[0].body.messages.find((message) => message.role === 'user').content.split('\n')[0], 'café prompt');
 });
