@@ -240,7 +240,7 @@ const readTool = (host, op, tracker) => ({
     start_line: { type: 'integer', description: '1-based first line.' },
     line_count: { type: 'integer', description: 'Number of lines to read.' },
     line_offset: { type: 'integer', description: '1-based first line. A negative value reads from the end, so -100 reads the last 100 lines. Cannot be combined with start_line.' },
-    column_offset: { type: 'integer', description: 'Zero-based byte offset within the first line of a forward read, excluding the line number. A cut line names the value that continues it.' },
+    column_offset: { type: 'integer', description: 'Zero-based byte offset into the text of the first line of a forward read (the line number shown before it is not counted). A line longer than the read allows ends with "(line truncated; pass start_line=N, column_offset=M to continue it)", giving the values for the next read.' },
     n_lines: { type: 'integer', description: 'Number of lines to read. Same as line_count.' },
     max_chars: { type: 'integer', description: 'Maximum characters in the returned text, including line numbers. Capped at the default limit.' },
     force: { type: 'boolean', description: 'Read the file again even when it is unchanged since your last read of the same range. Defaults to false.' },

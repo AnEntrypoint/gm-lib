@@ -76,3 +76,14 @@ test('read_file raw returns the exact text, or the chosen lines, with no numbers
   await assert.rejects(tools.read_file.execute({ path: 'b.bin', raw: true }, context), /b\.bin is binary or not UTF-8; read its bytes with fs_read/);
   assert.match(await tools.read_file.execute({ path: 'p.json' }, context), /^<path>p\.json<\/path>\n<content>\n\[file: /);
 });
+
+test('a cut line ends with the continuation note column_offset describes, and that offset continues it', async (t) => {
+  const { dir, tools } = workspace(t);
+  writeFileSync(join(dir, 'long.txt'), `${'a'.repeat(3000)}b\n`);
+  const description = tools.read_file.inputSchema.properties.column_offset.description;
+  assert.match(description, /ends with "\(line truncated; pass start_line=N, column_offset=M to continue it\)"/);
+  const first = await tools.read_file.execute({ path: 'long.txt' }, {});
+  const [, line, column] = /\(line truncated; pass start_line=(\d+), column_offset=(\d+) to continue it\)/.exec(first);
+  const rest = await tools.read_file.execute({ path: 'long.txt', start_line: Number(line), column_offset: Number(column), force: true }, {});
+  assert.match(rest, /\n1\ta{1000}b\n/);
+});
