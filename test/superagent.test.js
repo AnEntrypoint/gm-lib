@@ -184,3 +184,16 @@ test('the superagent tool table is portable: names, schemas and a backend of any
   await byName.journal.execute({ name: 'a' });
   assert.deepEqual(calls, [['start', 'a', '/x'], ['instruct', 'a', 'p'], ['journal', 'a', 10]]);
 });
+
+test('a long peer reply keeps every multi-byte character across the pipe chunks', async (t) => {
+  const fx = fixture(t);
+  const long = '€'.repeat(50000);
+  const server = await startProviderServer([{ text: long }]);
+  t.after(() => server.close());
+  const env = { ...fx.env, GM_BASE_URL: server.url };
+  createSuperagent({ root: fx.ws, home: fx.home, env }).start('alpha', fx.project);
+  const reply = await createSuperagent({ root: fx.ws, home: fx.home, env }).instruct('alpha', 'long');
+  assert.equal(reply.exitCode, 0);
+  assert.ok(!reply.text.includes('\ufffd'));
+  assert.equal(reply.text, long);
+});

@@ -71,16 +71,20 @@ export const createSuperagent = ({ root, home, env = process.env, projectsRoot =
       writeJson(lockOf(name), { pid: child.pid, startedAt: new Date().toISOString() });
       let text = '';
       let errors = '';
+      const out = new TextDecoder();
+      const err = new TextDecoder();
       child.stdout.on('data', (chunk) => {
-        text += chunk;
+        text += out.decode(chunk, { stream: true });
       });
       child.stderr.on('data', (chunk) => {
-        errors += chunk;
+        errors += err.decode(chunk, { stream: true });
       });
       let settled = false;
       const settle = (exitCode, extra = '') => {
         if (settled) return;
         settled = true;
+        text += out.decode();
+        errors += err.decode();
         rmSync(lockOf(name), { force: true });
         const reply = { name, exitCode, text: text.trim(), stderr: `${errors}${extra}`.trim().slice(-2000) };
         record(name, { kind: 'turn', ...reply });

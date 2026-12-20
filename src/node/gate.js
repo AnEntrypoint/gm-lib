@@ -66,8 +66,8 @@ export const createGate = ({ root, home, env = process.env, out = (text) => proc
     writeTicket(running);
     const child = spawn('bash', ['-c', ticket.command], { cwd: root, env: { ...env, GATE_TREE: ticket.tree, GATE_LABEL: ticket.label }, detached: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     writeTicket({ ...running, childPid: child.pid });
-    child.stdout.on('data', (chunk) => sink(chunk.toString()));
-    child.stderr.on('data', (chunk) => sink(chunk.toString()));
+    const decoders = { stdout: new TextDecoder(), stderr: new TextDecoder() };
+    for (const name of ['stdout', 'stderr']) child[name].on('data', (chunk) => sink(decoders[name].decode(chunk, { stream: true })));
     const code = await new Promise((done) => {
       child.on('error', (error) => {
         sink(`${error.message}\n`);
@@ -75,6 +75,10 @@ export const createGate = ({ root, home, env = process.env, out = (text) => proc
       });
       child.on('close', (exitCode, signal) => done(exitCode ?? (signal === 'SIGKILL' ? 137 : 143)));
     });
+    for (const decoder of Object.values(decoders)) {
+      const rest = decoder.decode();
+      if (rest) sink(rest);
+    }
     const latest = readTicket(ticket.id);
     const status = latest.cancelled ? 'cancelled' : code === 0 ? 'passed' : 'failed';
     const finished = { ...running, status, exitCode: code, endedAt: new Date().toISOString(), childPid: undefined };

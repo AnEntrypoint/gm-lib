@@ -108,3 +108,10 @@ test('a ticket whose shell cannot start finishes with exit 127 instead of waitin
   assert.equal(missing.code, 127);
   assert.match(missing.stdout, /PROJ_NOSHELL_DONE 127\n$/);
 });
+
+test('a character whose bytes arrive in two writes prints whole', async (t) => {
+  const { root, env } = setup(t);
+  const split = await gate(root, env, ['run', 'proj-utf8', '--tree', 'v1', '--', "printf '\\303'; sleep 0.3; printf '\\251\\n'"]);
+  assert.equal(split.code, 0);
+  assert.equal(split.stdout, 'é\nPROJ_UTF8_DONE 0\n');
+});

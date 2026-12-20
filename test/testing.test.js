@@ -35,3 +35,11 @@ test('mcpServer answers ping and batches, ignores notifications, and reports a t
   assert.deepEqual(JSON.parse(replies[1].result.content[0].text), { error: 'no', why: 'because' });
   assert.equal(replies[2].error.code, -32602);
 });
+
+test('the provider server decodes a large request body without splitting a character between chunks', async (t) => {
+  const server = await startProviderServer([{ text: 'ok' }]);
+  t.after(() => server.close());
+  const text = '€'.repeat(100000);
+  await (await post(server.url, { model: 'm', messages: [{ role: 'user', content: text }] })).text();
+  assert.equal(server.requests[0].body.messages[0].content, text);
+});

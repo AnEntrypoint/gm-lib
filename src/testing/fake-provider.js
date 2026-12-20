@@ -52,6 +52,7 @@ export const startProviderServer = async (steps) => {
       response.writeHead(204, CORS);
       return response.end();
     }
+    request.setEncoding('utf8');
     let raw = '';
     for await (const part of request) raw += part;
     const reply = await provider.fetch(request.url, { body: raw, headers: request.headers });

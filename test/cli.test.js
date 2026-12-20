@@ -5,8 +5,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Readable } from 'node:stream';
 import { promisify } from 'node:util';
-import { parseArgs } from '../src/node/cli.js';
+import { main, parseArgs } from '../src/node/cli.js';
 import { loadNodeSettings, parseEnvFile, peerEnvironment } from '../src/node/settings.js';
 import { gmSettings } from '../src/index.js';
 import { startProviderServer } from '../src/testing/fake-provider.js';
@@ -81,4 +82,21 @@ test('superagent peers inherit the root run\'s env file, model and base url', ()
   const env = peerEnvironment({ PATH: '/bin' }, { envFile: 'keys.env', model: 'm/x', baseUrl: 'http://h/v1' }, '/work');
   assert.deepEqual(env, { PATH: '/bin', GM_ENV_FILE: resolve('/work', 'keys.env'), GM_MODEL: 'm/x', GM_BASE_URL: 'http://h/v1' });
   assert.deepEqual(peerEnvironment({ PATH: '/bin' }, {}), { PATH: '/bin' });
+});
+
+test('gm -p keeps a character of a piped prompt whose bytes arrive in two chunks', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gm-lib-cli-stdin-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  const server = await startProviderServer([{ text: 'read it' }]);
+  t.after(() => server.close());
+  const bytes = Buffer.from('café prompt');
+  const stdin = Readable.from([bytes.subarray(0, 4), bytes.subarray(4)]);
+  const out = [];
+  const sink = { write: (text) => out.push(String(text)), isTTY: false };
+  const cwd = process.cwd();
+  process.chdir(dir);
+  t.after(() => process.chdir(cwd));
+  const code = await main(['--base-url', server.url, '-m', 'fake/model', '--surface', 'all', '--scope', 'full', '-p'], { stdin, stdout: sink, stderr: sink, env: { PATH: process.env.PATH, HOME: dir, USERPROFILE: dir, GM_API_KEY: 'k' } });
+  assert.equal(code, 0, out.join(''));
+  assert.equal(server.requests[0].body.messages.find((message) => message.role === 'user').content.split('\n')[0], 'café prompt');
 });
