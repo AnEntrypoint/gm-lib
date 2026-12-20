@@ -47,7 +47,7 @@ export const createEphemeral = ({ host, workspace, id }) => {
     unmarked,
     assets,
     async add({ name, body = '', keep = false }) {
-      if (!NAME.test(name) || name === MANIFEST) throw new Error(`asset name "${name}" must be 1 to 128 letters, digits, ., _ or -`);
+      if (!NAME.test(name) || name === MANIFEST) throw Object.assign(new Error(`asset name "${name}" must be 1 to 128 letters, digits, ., _ or -`), { code: 'EINVAL' });
       await begin();
       await host.fsOp({ op: 'write', path: `${area}/${name}`, content: String(body) });
       const data = await manifest();

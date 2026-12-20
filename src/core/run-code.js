@@ -46,7 +46,7 @@ const verifyViaAgents = async (args, dispatch) => {
 
 const hostError = (error) => {
   const message = String(error?.message ?? error);
-  const code = /^([A-Z0-9]+):/.exec(message)?.[1] ?? 'EIO';
+  const code = (typeof error?.code === 'string' ? error.code : null) ?? /^([A-Z0-9]+):/.exec(message)?.[1] ?? 'EIO';
   return { ok: false, code, error: message };
 };
 

@@ -81,6 +81,17 @@ test('the run area refuses a finish with an unmarked asset, tdd_clean removes it
   assert.match(readFileSync(join(root, '.gitignore'), 'utf8'), /^work\/ephemeral\/$/m);
 });
 
+test('tdd_add with a name outside the rule fails as EINVAL, not as an I/O error', async (t) => {
+  const steps = [
+    { tools: [{ name: 'run_code', args: { body: "return await tdd_add({ name: 'has spaces in it', body: 'x' });" } }] },
+    { text: 'done' },
+  ];
+  const { session, provider } = await sessionFor(t, steps);
+  await session.prompt('add a test');
+  const added = JSON.parse(toolMessages(provider.requests[1].body)[0].content);
+  assert.deepEqual(added, { ok: false, code: 'EINVAL', error: 'asset name "has spaces in it" must be 1 to 128 letters, digits, ., _ or -' });
+});
+
 test('a batch completes its valid items and quarantines the failing one by name', async (t) => {
   const body = "const out = [];\nfor (const path of ['a.txt', 'missing.txt', 'b.txt']) {\n  try { out.push(String(await read_file({ path })).length > 0); } catch (error) { await quarantine({ field: path, reason: String(error.message) }); }\n}\nreturn out;";
   const { session, provider, root, host } = await sessionFor(t, [{ tools: [{ name: 'run_code', args: { body } }] }, { text: 'done' }]);
