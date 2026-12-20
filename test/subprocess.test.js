@@ -323,3 +323,24 @@ test('scrubbedParentEnv drops git\'s GIT_CONFIG_COUNT, KEY_n and VALUE_n togethe
   const result = await bash('git init -q && git status --short; echo "exit $?"');
   assert.equal(result.output.trim(), 'exit 0');
 });
+
+test('killTree stops a descendant that left the root\'s process group, as taskkill /T does on Windows', { skip: process.platform !== 'linux' }, async () => {
+  const { spawn } = await import('node:child_process');
+  const { killTree } = await import('../src/node/process-tree.js');
+  const root = spawn('bash', ['-c', 'setsid sleep 60 & echo $!; wait'], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  const escaped = await new Promise((resolve) => root.stdout.once('data', (chunk) => resolve(Number(String(chunk).trim()))));
+  const alive = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const group = (pid) => Number(readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1].split(' ')[2]);
+  assert.ok(await until(() => group(escaped) === escaped), 'the child never left the root group');
+  killTree(root.pid);
+  const stopped = await until(() => !alive(escaped) || readFileSync(`/proc/${escaped}/stat`, 'utf8').split(') ')[1]?.startsWith('Z'), 3000).catch(() => false);
+  if (!stopped && alive(escaped)) process.kill(escaped, 'SIGKILL');
+  assert.ok(stopped, 'the setsid child outlived killTree');
+});
