@@ -31,7 +31,7 @@ export const runGmHeadless = async ({ host, prompt, settings = gmSettings(), res
   try {
     if (signal?.aborted) throw Object.assign(new Error('cancelled'), { cancelled: true });
     const text = await session.prompt(prompt);
-    return { text, id: session.id, trace: lines };
+    return { text, id: session.id, trace: lines, permissions: { mode: session.permissions.mode, ...session.permissions.tally() } };
   } finally {
     signal?.removeEventListener('abort', onAbort);
     session.close();

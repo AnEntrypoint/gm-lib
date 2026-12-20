@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -119,4 +119,33 @@ test('gm -p keeps a character of a piped prompt whose bytes arrive in two chunks
   }
   assert.equal(code, 0, out.join(''));
   assert.equal(server.requests[0].body.messages.find((message) => message.role === 'user').content.split('\n')[0], 'café prompt');
+});
+
+test('gm -p exits 77 and names the calls when its permission mode denies them', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gm-lib-cli-perm-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  const env = { PATH: process.env.PATH, HOME: dir, USERPROFILE: dir, GM_API_KEY: 'k' };
+  const denied = await startProviderServer([
+    { tools: [{ name: 'run_code', args: { body: "await write_file({ path: 'out.txt', content: 'x' }); return 'wrote';" } }] },
+    { text: 'I could not run it' },
+  ]);
+  t.after(() => denied.close());
+  const code = await run(process.execPath, [BIN, '--base-url', denied.url, '-m', 'fake/model', '--scope', 'full', '--permission-mode', 'auto', '-p', 'do it'], { cwd: dir, env }).then(() => null, (error) => error);
+  assert.equal(code?.code, 77);
+  assert.equal(code.stdout, 'I could not run it\n');
+  assert.match(code.stderr, /^gm: 1 of 1 tool call was denied in auto mode, which cannot ask under -p: run_code\. Pass --permission-mode yolo to allow them, or run gm without -p to be asked\.\n$/);
+  assert.equal(existsSync(join(dir, 'out.txt')), false);
+  const root = await startProviderServer([
+    { tools: [{ name: 'list_projects', args: {} }, { name: 'instruct', args: { name: 'web', prompt: 'run the tests' } }] },
+    { text: 'the peer was not instructed' },
+  ]);
+  t.after(() => root.close());
+  const dispatch = await run(process.execPath, [BIN, '--base-url', root.url, '-m', 'fake/model', '--permission-mode', 'auto', '-p', 'do it'], { cwd: dir, env }).then(() => null, (error) => error);
+  assert.equal(dispatch?.code, 77);
+  assert.match(dispatch.stderr, /^gm: 1 of 2 tool calls were denied in auto mode, which cannot ask under -p: instruct web\./);
+  const allowed = await startProviderServer([{ tools: [{ name: 'list_projects', args: {} }] }, { text: 'listed' }]);
+  t.after(() => allowed.close());
+  const listed = await run(process.execPath, [BIN, '--base-url', allowed.url, '-m', 'fake/model', '--permission-mode', 'auto', '-p', 'do it'], { cwd: dir, env });
+  assert.equal(listed.stdout, 'listed\n');
+  assert.equal(listed.stderr, '');
 });

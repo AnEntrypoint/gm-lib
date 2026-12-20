@@ -400,3 +400,24 @@ test('every host verb resolves to an object with ok: true on success, so a void 
   assert.deepEqual(value.missing, { ok: false, code: 'EINVAL', error: 'field "path" must be a string' });
   assert.deepEqual(value.norun, { ok: false, code: 'ENORUN', error: 'no run is open' });
 });
+
+test('permission questions are asked one at a time, and always-allow answers the ones waiting', async () => {
+  const { createPermissions } = await import('../src/core/permissions.js');
+  let open = 0;
+  let peak = 0;
+  const questions = [];
+  const answers = ['y', 'a'];
+  const permissions = createPermissions({ mode: 'auto', ask: async (question) => {
+    questions.push(question);
+    open += 1;
+    peak = Math.max(peak, open);
+    await new Promise((done) => setTimeout(done, 20));
+    open -= 1;
+    return answers.shift() ?? 'n';
+  } });
+  const [bash] = permissions.wrap([{ name: 'Bash', execute: async ({ command }) => command }]);
+  assert.deepEqual(await Promise.all(['one', 'two', 'three', 'four'].map((command) => bash.execute({ command }))), ['one', 'two', 'three', 'four']);
+  assert.equal(peak, 1);
+  assert.deepEqual(questions.map((question) => question.split('?')[0]), ['Allow Bash one', 'Allow Bash two']);
+  assert.deepEqual(permissions.tally(), { ran: 4, denied: [] });
+});
