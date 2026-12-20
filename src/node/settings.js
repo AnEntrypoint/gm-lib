@@ -21,11 +21,12 @@ export const readEnvFile = (path) => parseEnvFile(readFileSync(path, 'utf8'));
 export const loadNodeSettings = ({ env = process.env, envFile = env.GM_ENV_FILE, overrides = {} } = {}) => {
   const file = envFile ? readEnvFile(envFile) : {};
   const pick = (...names) => names.map((name) => overrides[name] ?? env[name] ?? file[name]).find((value) => typeof value === 'string' && value !== '');
+  const baseUrl = pick('GM_BASE_URL') ?? OPENROUTER_BASE_URL;
   return gmSettings({
     apiKey: pick('GM_API_KEY', 'OPENROUTER_API_KEY', 'OPENROUTER_KEY') ?? '',
     model: pick('GM_MODEL') ?? 'auto',
-    baseUrl: pick('GM_BASE_URL') ?? OPENROUTER_BASE_URL,
-    provider: pick('GM_PROVIDER') ?? 'openrouter',
+    baseUrl,
+    provider: pick('GM_PROVIDER') ?? (baseUrl.replace(/\/+$/, '') === OPENROUTER_BASE_URL ? 'openrouter' : ''),
     protocol: pick('GM_PROTOCOL') ?? 'openai-chat-completions',
     effort: pick('GM_EFFORT') ?? '',
     fallbackModels: pick('GM_FALLBACK_MODELS') ?? '',

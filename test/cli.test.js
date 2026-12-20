@@ -9,7 +9,7 @@ import { Readable } from 'node:stream';
 import { promisify } from 'node:util';
 import { main, parseArgs } from '../src/node/cli.js';
 import { loadNodeSettings, parseEnvFile, peerEnvironment } from '../src/node/settings.js';
-import { gmSettings } from '../src/index.js';
+import { gmSettings, resolveProvider } from '../src/index.js';
 import { startProviderServer } from '../src/testing/fake-provider.js';
 
 const run = promisify(execFile);
@@ -76,6 +76,9 @@ test('arguments and .env files parse', () => {
   const settings = loadNodeSettings({ env: { OPENROUTER_API_KEY: 'k', GM_FALLBACK_MODELS: 'a/b, c/d' } });
   assert.deepEqual(gmSettings(settings), settings);
   assert.deepEqual([settings.providerName, settings.model, settings.baseUrl, settings.fallbacks], ['openrouter', 'auto', 'https://openrouter.ai/api/v1', ['a/b', 'c/d']]);
+  const custom = loadNodeSettings({ env: { GM_API_KEY: 'k', GM_BASE_URL: 'https://api.example.test/v1', GM_MODEL: 'm' } });
+  assert.equal(resolveProvider(custom).name, 'api.example.test');
+  assert.equal(resolveProvider(loadNodeSettings({ env: { GM_BASE_URL: 'https://api.example.test/v1', GM_PROVIDER: 'example', GM_MODEL: 'm' } })).name, 'example');
 });
 
 test('superagent peers inherit the root run\'s env file, model and base url', () => {
