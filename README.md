@@ -33,6 +33,31 @@ gm works in any directory. A directory with no git repository is fine: the runti
 
 `auto` is the default. It lists the models the key can call and uses the strongest one that offers tools. A key with no credit gets free models only. Set a model with `-m` or `GM_MODEL`, for example `-m vendor/model-name`. Model ids that end in `:free` on OpenRouter cost nothing. Set `GM_FALLBACK_MODELS` to a comma-separated list to try the next model when one is refused.
 
+## Another provider
+
+OpenRouter is the default. Any OpenAI-compatible endpoint (`/chat/completions` with streaming) or an Anthropic Messages endpoint works through the same settings, from the environment or an `--env-file`:
+
+| Setting | Meaning |
+| --- | --- |
+| `GM_BASE_URL` (or `--base-url`) | the API root, for example `https://api.example.com/v1`; https, or http on localhost |
+| `GM_API_KEY` | sent as `Authorization: Bearer` (`x-api-key` for Anthropic); `OPENROUTER_API_KEY` is read when it is unset |
+| `GM_MODEL` (or `-m`) | the model id as the provider spells it; `auto` needs a `/models` list |
+| `GM_PROVIDER` | the name errors and `gm check` show; defaults to the base URL's host (`openrouter` for OpenRouter) |
+| `GM_PROTOCOL` | `openai-chat-completions` (default) or `anthropic-messages` |
+| `GM_EFFORT` | `low`, `medium`, `high` or `xhigh`, sent as `reasoning_effort`; unset sends none |
+
+```console
+$ cat provider.env
+GM_BASE_URL=https://api.example.com/v1
+GM_API_KEY=...
+GM_MODEL=vendor/model-name
+$ gm check --env-file provider.env
+gm ready: api.example.com/vendor/model-name (openai-chat-completions); key set; ...
+$ gm -p --scope full --env-file provider.env "summarize this directory"
+```
+
+Every request streams (`stream: true`), so a model that only answers streamed requests works, and a provider's refusal is shown with its own message, for example `api.example.com answered HTTP 402: ...`.
+
 ## How a session works
 
 - With `--scope full` the model is offered one tool, `run_code`. Every other tool is a verb inside it: `await read_file({ path: 'src/index.js' })`, `await Bash({ command: 'npm test' })`. `--surface all` offers each tool at top level instead.
