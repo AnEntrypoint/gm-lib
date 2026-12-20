@@ -132,7 +132,7 @@ export const createRun = ({ host, id = newRunId(), task = '', verification = hos
       return steps;
     },
     async housekeep() {
-      if (!(await ephemeral.dispose())) return false;
+      if (!ephemeral.cleaned() || !(await ephemeral.dispose())) return false;
       await record({ kind: 'housekeep', removed: ['area'] });
       return true;
     },

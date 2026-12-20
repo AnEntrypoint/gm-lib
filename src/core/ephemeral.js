@@ -33,7 +33,9 @@ export const createEphemeral = ({ host, workspace, id }) => {
     await host.fsOp({ op: 'write', path, content: `${current}${current === '' || current.endsWith('\n') ? '' : '\n'}${IGNORE_LINE}\n` });
     return true;
   };
+  let cleaned = false;
   const begin = async () => {
+    cleaned = false;
     await host.fsOp({ op: 'mkdir', path: area, recursive: true });
     const ignored = await ignoreLine();
     if (!(await exists(manifestPath))) await save({ keep: {} });
@@ -42,6 +44,7 @@ export const createEphemeral = ({ host, workspace, id }) => {
   let passing = new Set();
   return {
     area,
+    cleaned: () => cleaned,
     begin,
     unmarked,
     assets,
@@ -73,6 +76,7 @@ export const createEphemeral = ({ host, workspace, id }) => {
         await host.fsOp({ op: 'remove', path: `${area}/${name}` });
         removed.push(name);
       }
+      cleaned = true;
       return removed;
     },
     async settle() {

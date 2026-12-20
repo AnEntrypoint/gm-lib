@@ -152,3 +152,19 @@ test('a write inside the test area never needs the changed-file check, and a wri
   run.observe('edit_file', { path: 'src/x.js' });
   assert.match(await run.beforeEnd(), /changed file not verified after its last write: src\/x\.js/);
 });
+
+test('the area tdd_begin creates is still there in the next step, and an area emptied by tdd_clean is removed after its step', async (t) => {
+  const listArea = "return (await fs_readdir({ path: '.' })).entries.map((entry) => entry.name).filter((name) => name.startsWith('.gm-ephemeral-')).length;";
+  const steps = [
+    { tools: [{ name: 'run_code', args: { body: 'return (await tdd_begin()).ok;' } }] },
+    { tools: [{ name: 'run_code', args: { body: listArea } }] },
+    { tools: [{ name: 'run_code', args: { body: "await tdd_add({ name: 'scratch.txt', body: 'x' }); return await tdd_clean();" } }] },
+    { tools: [{ name: 'run_code', args: { body: listArea } }] },
+    { text: 'done' },
+  ];
+  const { session, provider, host } = await sessionFor(t, steps);
+  await session.prompt('use the area');
+  assert.equal(toolMessages(provider.requests[2].body).at(-1).content, '1');
+  assert.equal(toolMessages(provider.requests[4].body).at(-1).content, '0');
+  assert.deepEqual(logOf(host).filter((event) => event.kind === 'housekeep').length, 1);
+});
