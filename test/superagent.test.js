@@ -197,3 +197,14 @@ test('a long peer reply keeps every multi-byte character across the pipe chunks'
   assert.ok(!reply.text.includes('\ufffd'));
   assert.equal(reply.text, long);
 });
+
+test('watch and journal refuse a timeout or count that is not a whole number, and journal 0 lists nothing', async (t) => {
+  const fx = fixture(t);
+  assert.equal((await sa(['start', 'alpha', fx.project], fx.env, fx.ws)).code, 0);
+  const watch = await sa(['watch', '--timeout', 'later'], fx.env, fx.ws);
+  assert.equal(watch.code, 2);
+  assert.match(watch.stderr, /--timeout must be a whole number; got "later"/);
+  assert.equal((await sa(['journal', 'alpha', 'all'], fx.env, fx.ws)).code, 2);
+  assert.equal((await sa(['journal', 'alpha', '0'], fx.env, fx.ws)).stdout, '');
+  assert.match((await sa(['journal', 'alpha', '1'], fx.env, fx.ws)).stdout, /"kind":"start"/);
+});

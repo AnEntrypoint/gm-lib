@@ -12,6 +12,12 @@ export const alive = (pid) => {
   }
 };
 
+export const countFlag = (value, fallback, what) => {
+  if (value === undefined) return fallback;
+  if (!/^\d+$/.test(String(value))) throw Object.assign(new Error(`${what} must be a whole number; got ${JSON.stringify(String(value))}`), { usage: true, exit: 2 });
+  return Number(value);
+};
+
 export const readJson = (path, ...fallback) => {
   if (fallback.length > 0 && !existsSync(path)) return fallback[0];
   return JSON.parse(readFileSync(path, 'utf8'));

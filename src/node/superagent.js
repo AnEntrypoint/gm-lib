@@ -9,7 +9,7 @@ import { PEER_NAME } from '../core/superagent-tools.js';
 import { validateSessionId } from '../core/session.js';
 import { createGate } from './gate.js';
 import { nodeSessionDir } from './host.js';
-import { alive, readJson, sleep, writeJsonAtomic as writeJson } from './state.js';
+import { alive, countFlag, readJson, sleep, writeJsonAtomic as writeJson } from './state.js';
 
 const BIN = fileURLToPath(new URL('../../bin/gm.js', import.meta.url));
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -128,7 +128,7 @@ export const createSuperagent = ({ root, home, env = process.env, projectsRoot =
     instruct,
     stop,
     status: (name) => (name ? statusOf(peerOf(name)) : Object.values(peers()).map(statusOf)),
-    journal: (name, count = 10) => linesOf(journalOf(name)).slice(-count),
+    journal: (name, count = 10) => (count === 0 ? [] : linesOf(journalOf(name)).slice(-count)),
     list: () => ({ peers: Object.keys(peers()), projects: namesIn(projectsRoot, (name) => existsSync(join(projectsRoot, name, 'AGENTS.md')) || existsSync(join(projectsRoot, name, '.git'))) }),
     decisions,
     reconcile() {
@@ -209,7 +209,7 @@ export const runSuperagentCommand = async (argv, { root, home, env = process.env
       stdout.write(`${reply.text}\n`);
       if (reply.exitCode !== 0) stderr.write(`${reply.stderr}\n`);
       return reply.exitCode;
-    } else if (verb === 'journal') for (const entry of superagent.journal(rest[0], Number(rest[1] ?? 10))) stdout.write(`${JSON.stringify(entry)}\n`);
+    } else if (verb === 'journal') for (const entry of superagent.journal(rest[0], countFlag(rest[1], 10, 'the journal count'))) stdout.write(`${JSON.stringify(entry)}\n`);
     else if (verb === 'stop') show(superagent.stop(rest[0]));
     else if (verb === 'cycle') show(superagent.cycle());
     else if (verb === 'reconcile') show(superagent.reconcile());
@@ -217,7 +217,7 @@ export const runSuperagentCommand = async (argv, { root, home, env = process.env
     else if (verb === 'house') show(superagent.house({ dryRun: rest.includes('--dry-run') }));
     else if (verb === 'watch') {
       const at = rest.indexOf('--timeout');
-      show(await superagent.watch(at < 0 ? 600000 : Number(rest[at + 1])));
+      show(await superagent.watch(countFlag(at < 0 ? undefined : rest[at + 1] ?? '', 600000, '--timeout')));
     }
     else {
       stderr.write('usage: gm superagent list | start <name> <dir> | status [name] | resume <name> | instruct <name> <prompt> | journal <name> [n] | stop <name> | cycle | decisions | house [--dry-run] | watch [--timeout ms]\n');

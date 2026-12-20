@@ -115,3 +115,18 @@ test('a character whose bytes arrive in two writes prints whole', async (t) => {
   assert.equal(split.code, 0);
   assert.equal(split.stdout, 'é\nPROJ_UTF8_DONE 0\n');
 });
+
+test('a timeout or count that is not a whole number is a usage error, not a wait without end', async (t) => {
+  const { root, env } = setup(t);
+  await gate(root, env, ['run', 'proj-one', '--tree', 'v1', '--', 'true']);
+  await gate(root, env, ['run', 'proj-two', '--tree', 'v1', '--', 'true']);
+  const id = (await gate(root, env, ['run', 'proj-slow', '--tree', 'v1', '--detach', '--', 'sleep 30'])).stdout.trim();
+  t.after(() => gate(root, env, ['stop', id]));
+  const bad = await gate(root, env, ['wait', id, '--timeout', 'soon']);
+  assert.equal(bad.code, 2);
+  assert.match(bad.stderr, /--timeout must be a whole number; got "soon"/);
+  assert.equal((await gate(root, env, ['wake', '--timeout', '-5'])).code, 2);
+  assert.match((await gate(root, env, ['wait', 'proj-missing-1'])).stderr, /no ticket proj-missing-1; gm gate list shows the tickets/);
+  assert.equal((await gate(root, env, ['history', '0'])).stdout, '');
+  assert.match((await gate(root, env, ['history', '--home', env.HOME, '1'])).stdout, /^proj-two v1 passed 0 /);
+});

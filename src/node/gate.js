@@ -4,7 +4,7 @@ import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSyn
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { killTree } from './process-tree.js';
-import { alive, readJson, sleep, withLock, writeJsonAtomic as writeJson } from './state.js';
+import { alive, countFlag, readJson, sleep, withLock, writeJsonAtomic as writeJson } from './state.js';
 
 const LABEL = /^[a-z0-9][a-z0-9-]*$/;
 const FINAL = ['passed', 'failed', 'cancelled'];
@@ -26,7 +26,11 @@ export const createGate = ({ root, home, env = process.env, out = (text) => proc
   const historyPath = join(dir, 'history.jsonl');
   for (const sub of ['tickets', 'results', 'slots']) mkdirSync(join(dir, sub), { recursive: true });
   const ticketPath = (id) => join(dir, 'tickets', `${id}.json`);
-  const readTicket = (id) => readJson(ticketPath(id));
+  const readTicket = (id) => {
+    if (typeof id !== 'string' || id === '') throw Object.assign(new Error('a ticket id is required'), { usage: true });
+    if (!existsSync(ticketPath(id))) throw new Error(`no ticket ${id}; gm gate list shows the tickets`);
+    return readJson(ticketPath(id));
+  };
   const writeTicket = (ticket) => writeJson(ticketPath(ticket.id), ticket);
   const passedTable = () => readJson(passedPath, {});
   const slotCount = () => Math.max(1, Number.parseInt(env.GM_GATE_SLOTS ?? '1', 10) || 1);
@@ -136,7 +140,7 @@ export const createGate = ({ root, home, env = process.env, out = (text) => proc
     },
     history(count = 10) {
       if (!existsSync(historyPath)) return [];
-      return readFileSync(historyPath, 'utf8').trim().split('\n').filter(Boolean).slice(-count).map((line) => JSON.parse(line));
+      return count === 0 ? [] : readFileSync(historyPath, 'utf8').trim().split('\n').filter(Boolean).slice(-count).map((line) => JSON.parse(line));
     },
     async wake(timeoutMs) {
       const open = () => readdirSync(join(dir, 'tickets')).map((file) => file.slice(0, -5)).filter((id) => !FINAL.includes(readTicket(id).status));
@@ -160,6 +164,10 @@ const flagValue = (args, name) => {
   return at < 0 ? undefined : args[at + 1];
 };
 
+const VALUED = new Set(['--root', '--home', '--timeout', '--tree']);
+
+const positionals = (args) => args.filter((arg, at) => !arg.startsWith('--') && !VALUED.has(args[at - 1]));
+
 export const runGateCommand = async (argv, { root, home, env = process.env, stdout, stderr }) => {
   const [verb, ...rest] = argv;
   const gate = createGate({ root: flagValue(rest, '--root') ?? root, home: flagValue(rest, '--home') ?? home, env, out: (text) => stdout.write(text) });
@@ -173,9 +181,9 @@ export const runGateCommand = async (argv, { root, home, env = process.env, stdo
       if (result.result !== undefined) stdout.write(`${result.id}\n`);
       return result.exitCode ?? 0;
     }
-    if (verb === 'exec') return (await gate.exec(rest[0])).exitCode;
+    if (verb === 'exec') return (await gate.exec(positionals(rest)[0])).exitCode;
     if (verb === 'wait') {
-      const ticket = await gate.wait(rest[0], Number(flagValue(rest, '--timeout') ?? 600000));
+      const ticket = await gate.wait(positionals(rest)[0], countFlag(flagValue(rest, '--timeout'), 600000, '--timeout'));
       if (ticket.timedOut) {
         stdout.write(`${ticket.id} still ${ticket.status}\n`);
         return 124;
@@ -183,9 +191,9 @@ export const runGateCommand = async (argv, { root, home, env = process.env, stdo
       stdout.write(`${ticket.id} ${ticket.status} ${ticket.exitCode}\n`);
       return ticket.status === 'passed' ? 0 : ticket.exitCode || 1;
     }
-    if (verb === 'stop') return gate.stop(rest[0]) ? 0 : 1;
+    if (verb === 'stop') return gate.stop(positionals(rest)[0]) ? 0 : 1;
     if (verb === 'wake') {
-      const ticket = await gate.wake(Number(flagValue(rest, '--timeout') ?? 600000));
+      const ticket = await gate.wake(countFlag(flagValue(rest, '--timeout'), 600000, '--timeout'));
       if (ticket === null) {
         stdout.write('no open ticket left the gate\n');
         return 124;
@@ -198,7 +206,7 @@ export const runGateCommand = async (argv, { root, home, env = process.env, stdo
       return 0;
     }
     if (verb === 'history') {
-      for (const ticket of gate.history(Number(rest[0] ?? 10))) stdout.write(`${ticket.label} ${ticket.tree} ${ticket.status} ${ticket.exitCode} ${ticket.startedAt} ${ticket.endedAt}\n`);
+      for (const ticket of gate.history(countFlag(positionals(rest)[0], 10, 'the history count'))) stdout.write(`${ticket.label} ${ticket.tree} ${ticket.status} ${ticket.exitCode} ${ticket.startedAt} ${ticket.endedAt}\n`);
       return 0;
     }
     stderr.write('usage: gm gate run <label> [--tree T] [--force] [--detach] -- <command> | exec <id> | wait <id> [--timeout ms] | stop <id> | list | history [n]\n');
