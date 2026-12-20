@@ -84,9 +84,9 @@ test('list and history show each ticket with its tree and status', async (t) => 
   const { root, env } = setup(t);
   await gate(root, env, ['run', 'proj-hist', '--tree', 'v9', '--', 'true']);
   const listed = await gate(root, env, ['list']);
-  assert.match(listed.stdout, /proj-hist-\S+ passed v9 0/);
+  assert.match(listed.stdout, /^id label tree status exit created\nproj-hist-\S+ proj-hist v9 passed 0 /);
   const history = await gate(root, env, ['history', '5']);
-  assert.match(history.stdout, /^proj-hist v9 passed 0 /);
+  assert.match(history.stdout, /^id label tree status exit started ended command\nproj-hist-\S+ proj-hist v9 passed 0 \S+ \S+ "true"\n$/);
 });
 
 test('wake returns the first ticket that leaves the gate, and the next one on the following wake', async (t) => {
@@ -127,7 +127,7 @@ test('a timeout or count that is not a whole number is a usage error, not a wait
   assert.equal((await gate(root, env, ['wake', '--timeout', '-5'])).code, 2);
   assert.match((await gate(root, env, ['wait', 'proj-missing-1'])).stderr, /no ticket proj-missing-1; gm gate list shows the tickets/);
   assert.equal((await gate(root, env, ['history', '0'])).stdout, '');
-  assert.match((await gate(root, env, ['history', '--home', env.HOME, '1'])).stdout, /^proj-(two|slow) v1 passed 0 /);
+  assert.match((await gate(root, env, ['history', '--home', env.HOME, '1'])).stdout, /\nproj-(two|slow)-\S+ proj-(two|slow) v1 passed 0 /);
   assert.equal((await gate(root, env, ['wait', id])).code, 0);
 });
 
@@ -144,7 +144,7 @@ test('an interrupted foreground ticket stops its command and is recorded cancell
   child.kill('SIGINT');
   assert.equal(await exited, 143);
   assert.match(output, /PROJ_INT_DONE 143\n$/);
-  assert.match((await gate(root, env, ['list'])).stdout, /proj-int-\S+ cancelled v1 143/);
+  assert.match((await gate(root, env, ['list'])).stdout, /proj-int-\S+ proj-int v1 cancelled 143/);
   const gone = () => {
     try {
       process.kill(sleeper, 0);
@@ -163,7 +163,7 @@ test('a temporary file left in the ticket folder by an interrupted write does no
   writeFileSync(join(env.HOME, '.gm', 'gate', 'tickets', 'proj-a-zz.json.4242.tmp'), '{"id":');
   const list = await gate(root, env, ['list']);
   assert.equal(list.code, 0, list.stderr);
-  assert.match(list.stdout, /^proj-a-\S+ passed v1 0\n$/);
+  assert.match(list.stdout, /^id label tree status exit created\nproj-a-\S+ proj-a v1 passed 0 \S+\n$/);
   assert.equal((await gate(root, env, ['wake', '--timeout', '50'])).code, 124);
 });
 
@@ -216,4 +216,30 @@ test('a command given as several words after -- keeps each word one argument; a 
   const whole = await gate(root, env, ['run', 'proj-whole', '--tree', 'v1', '--', 'echo $((2 + 3)) > sum.txt']);
   assert.equal(whole.code, 0);
   assert.equal(readFileSync(join(root, 'sum.txt'), 'utf8'), '5\n');
+});
+
+test('a pass is cached for its label, tree, command and project folder together, and never outside git without --tree', async (t) => {
+  const { root, env } = setup(t);
+  const first = await gate(root, env, ['run', 'proj-unit', '--tree', 'v1', '--', 'echo one >> runs.txt']);
+  assert.equal(first.code, 0);
+  const other = await gate(root, env, ['run', 'proj-unit', '--tree', 'v1', '--', 'exit 4']);
+  assert.equal(other.code, 4);
+  assert.match(other.stdout, /^PROJ_UNIT_DONE 4\n$/);
+  assert.match((await gate(root, env, ['run', 'proj-unit', '--tree', 'v1', '--', 'echo one >> runs.txt'])).stdout, /^CACHED proj-unit on v1\n/);
+  const twin = join(root, '..', 'elsewhere', 'proj');
+  mkdirSync(twin, { recursive: true });
+  const elsewhere = await gate(twin, env, ['run', 'proj-unit', '--tree', 'v1', '--', 'echo one >> runs.txt']);
+  assert.doesNotMatch(elsewhere.stdout, /CACHED/);
+  assert.equal(readFileSync(join(twin, 'runs.txt'), 'utf8'), 'one\n');
+  for (let at = 0; at < 2; at++) assert.doesNotMatch((await gate(root, env, ['run', 'proj-loose', '--', 'echo loose >> loose.txt'])).stdout, /CACHED/);
+  assert.equal(readFileSync(join(root, 'loose.txt'), 'utf8'), 'loose\nloose\n');
+  assert.match((await gate(root, env, ['list'])).stdout, /proj-loose-\S+ proj-loose untracked passed 0/);
+});
+
+test('wait prints the ticket output before its status line', async (t) => {
+  const { root, env } = setup(t);
+  const id = (await gate(root, env, ['run', 'proj-out', '--tree', 'v1', '--detach', '--', 'echo "# pass 3"; echo "# fail 0"'])).stdout.trim();
+  const waited = await gate(root, env, ['wait', id, '--timeout', '20000']);
+  assert.equal(waited.code, 0);
+  assert.equal(waited.stdout, `# pass 3\n# fail 0\nPROJ_OUT_DONE 0\n${id} passed 0\n`);
 });

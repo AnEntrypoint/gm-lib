@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { killTree } from './process-tree.js';
@@ -11,7 +11,8 @@ const FINAL = ['passed', 'failed', 'cancelled'];
 const BIN = fileURLToPath(new URL('../../bin/gm.js', import.meta.url));
 
 const partOf = (label) => label.replace(/-/g, '_').toUpperCase();
-const passedKey = (label, tree) => `${label} on ${tree}`;
+const WAIT_OUTPUT_BYTES = 64 * 1024;
+const passedKey = (ticket) => `${ticket.label} on ${ticket.tree} #${createHash('sha256').update(`${ticket.root}\0${ticket.command}`).digest('hex').slice(0, 16)}`;
 const shellWord = (word) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, "'\\''")}'`);
 export const commandOf = (words) => (words.length === 1 ? words[0] : words.map(shellWord).join(' '));
 const projectOf = (root) => basename(resolve(root)).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'root';
@@ -21,14 +22,14 @@ const git = (root, args, options = {}) => spawnSync('git', args, { cwd: root, en
 const treeOf = (root, given) => {
   if (given) return given;
   const head = git(root, ['rev-parse', '--short', 'HEAD']);
-  if (head.status !== 0) return 'untracked';
+  if (head.status !== 0) return null;
   const status = git(root, ['status', '--porcelain', '-z', '--untracked-files=all']);
   if (status.status !== 0 || status.stdout === '') return head.stdout.trim();
   const diff = git(root, ['diff', 'HEAD', '--binary', '--no-ext-diff', '--no-textconv', '--no-color']);
   const untracked = status.stdout.split('\0').filter((entry) => entry.startsWith('?? ')).map((entry) => entry.slice(3));
   const hashes = untracked.length > 0 ? git(root, ['hash-object', '--', ...untracked]).stdout : '';
   const digest = git(root, ['hash-object', '--stdin'], { input: `${diff.stdout}\0${untracked.join('\0')}\0${hashes}` });
-  return digest.status === 0 ? `${head.stdout.trim()}+${digest.stdout.trim().slice(0, 10)}` : 'untracked';
+  return digest.status === 0 ? `${head.stdout.trim()}+${digest.stdout.trim().slice(0, 10)}` : null;
 };
 
 export const createGate = ({ root, home, env = process.env, out = (text) => process.stdout.write(text) }) => {
@@ -109,7 +110,7 @@ export const createGate = ({ root, home, env = process.env, out = (text) => proc
     const finished = { ...running, status, exitCode: code, endedAt: new Date().toISOString(), childPid: undefined };
     writeTicket(finished);
     appendFileSync(historyPath, `${JSON.stringify(finished)}\n`);
-    if (status === 'passed') await withLock(passedPath, () => writeJson(passedPath, { ...passedTable(), [passedKey(ticket.label, ticket.tree)]: true }));
+    if (status === 'passed' && ticket.cacheable !== false) await withLock(passedPath, () => writeJson(passedPath, { ...passedTable(), [passedKey(ticket)]: true }));
     rmSync(slot, { force: true });
     sink(`${partOf(ticket.label)}_DONE ${code}\n`);
     return finished;
@@ -120,12 +121,13 @@ export const createGate = ({ root, home, env = process.env, out = (text) => proc
     async run({ label, command, tree: given, force = false, detach = false, sink = out }) {
       checkLabel(label);
       if (typeof command !== 'string' || command.trim() === '') throw Object.assign(new Error('a command is required after --'), { usage: true });
-      const tree = treeOf(root, given);
-      if (!force && passedTable()[passedKey(label, tree)]) {
+      const known = treeOf(root, given);
+      const tree = known ?? 'untracked';
+      const ticket = { id: `${label}-${Date.now().toString(36)}${randomBytes(3).toString('hex')}`, label, command, tree, root: resolve(root), cacheable: known !== null, status: 'queued', createdAt: new Date().toISOString() };
+      if (!force && ticket.cacheable && passedTable()[passedKey(ticket)]) {
         sink(`CACHED ${label} on ${tree}\n${partOf(label)}_DONE 0\n`);
         return { status: 'cached', exitCode: 0 };
       }
-      const ticket = { id: `${label}-${Date.now().toString(36)}${randomBytes(3).toString('hex')}`, label, command, tree, status: 'queued', createdAt: new Date().toISOString() };
       writeTicket(ticket);
       if (!detach) return execute(ticket, sink);
       const result = join(dir, 'results', `${ticket.id}.log`);
@@ -137,6 +139,14 @@ export const createGate = ({ root, home, env = process.env, out = (text) => proc
     },
     async exec(id) {
       return execute(readTicket(id), (text) => process.stdout.write(text));
+    },
+    resultOf(id) {
+      const path = join(dir, 'results', `${id}.log`);
+      if (!existsSync(path)) return null;
+      const size = statSync(path).size;
+      if (size <= WAIT_OUTPUT_BYTES) return { path, text: readFileSync(path, 'utf8'), omitted: 0 };
+      const bytes = readFileSync(path);
+      return { path, text: new TextDecoder().decode(bytes.subarray(size - WAIT_OUTPUT_BYTES)).replace(/^\uFFFD+/, ''), omitted: size - WAIT_OUTPUT_BYTES };
     },
     async wait(id, timeoutMs) {
       const until = Date.now() + timeoutMs;
@@ -215,10 +225,12 @@ export const runGateCommand = async (argv, { root, home, env = process.env, stdo
     if (verb === 'exec') return (await gate.exec(positionals(rest)[0])).exitCode;
     if (verb === 'wait') {
       const ticket = await gate.wait(positionals(rest)[0], countFlag(flagValue(rest, '--timeout'), 600000, '--timeout'));
+      const result = gate.resultOf(ticket.id);
       if (ticket.timedOut) {
-        stdout.write(`${ticket.id} still ${ticket.status}\n`);
+        stdout.write(`${ticket.id} still ${ticket.status}${result ? `; output so far in ${result.path}` : ''}\n`);
         return 124;
       }
+      if (result) stdout.write(`${result.omitted ? `[${result.omitted} bytes before this; the whole output is in ${result.path}]\n` : ''}${result.text}${result.text.endsWith('\n') || result.text === '' ? '' : '\n'}`);
       stdout.write(`${ticket.id} ${ticket.status} ${ticket.exitCode}\n`);
       return ticket.status === 'passed' ? 0 : ticket.exitCode || 1;
     }
@@ -233,11 +245,15 @@ export const runGateCommand = async (argv, { root, home, env = process.env, stdo
       return ticket.status === 'passed' ? 0 : ticket.exitCode || 1;
     }
     if (verb === 'list') {
-      for (const ticket of gate.list()) stdout.write(`${ticket.id} ${ticket.status} ${ticket.tree} ${ticket.exitCode ?? ''}\n`);
+      const tickets = gate.list();
+      if (tickets.length > 0) stdout.write('id label tree status exit created\n');
+      for (const ticket of tickets) stdout.write(`${ticket.id} ${ticket.label} ${ticket.tree} ${ticket.status} ${ticket.exitCode ?? '-'} ${ticket.createdAt}\n`);
       return 0;
     }
     if (verb === 'history') {
-      for (const ticket of gate.history(countFlag(positionals(rest)[0], 10, 'the history count'))) stdout.write(`${ticket.label} ${ticket.tree} ${ticket.status} ${ticket.exitCode} ${ticket.startedAt} ${ticket.endedAt}\n`);
+      const tickets = gate.history(countFlag(positionals(rest)[0], 10, 'the history count'));
+      if (tickets.length > 0) stdout.write('id label tree status exit started ended command\n');
+      for (const ticket of tickets) stdout.write(`${ticket.id} ${ticket.label} ${ticket.tree} ${ticket.status} ${ticket.exitCode} ${ticket.startedAt} ${ticket.endedAt} ${JSON.stringify(ticket.command ?? '')}\n`);
       return 0;
     }
     stderr.write('usage: gm gate run <label> [--tree T] [--force] [--detach] -- <command> | exec <id> | wait <id> [--timeout ms] | stop <id> | list | history [n]\n');
