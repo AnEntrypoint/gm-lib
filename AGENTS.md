@@ -90,6 +90,7 @@ A turn is a run (`src/core/run.js`). It opens with `begin` (which locks a hash o
 - Start: `session.stream` refuses a second turn while one is starting or running (wakes and subagent results steer or queue instead), and a turn that fails before the engine accepts it (an empty prompt, a `run.begin` that throws) still clears the starting state and finishes its run, so queued wakes are not stranded; its undo step is opened only once the engine has the turn.
 - Background runs are not part of the ledger: Bash refuses `run_in_background`, so no background run can be open.
 - Subagents have no run: their verbs that need one answer `no run is open`.
+- A subagent is named `agent-<call id>`, and a second `Agent` call with the same call id (every `Agent` verb in one `run_code` body shares the body's id) gets `-2`, `-3` and so on. Before, both got one name, the second replaced the first in the resume table, and a real DeepSeek turn saw two parallel explore subagents report the same `agent`.
 - Audit discipline: every host runs `AUDITOR_PROMPT` by default (decided, for the core, the Node host and the browser host alike; thebird-almostnode follows this change, so its prompt no longer has to stay byte-identical). `host.auditor = false` turns it off.
 - Process lesson: `node --test` sets `NODE_TEST_CONTEXT` for its children, and a nested `node --test` then prints no TAP. The test area runs with `env -u NODE_TEST_CONTEXT`.
 

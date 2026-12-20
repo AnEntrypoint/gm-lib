@@ -323,3 +323,20 @@ test('a run_code body that returns a verb call it did not await, or a verb it di
   const inline = createRunCodeTool({ ...createNodeHost({ root }), runCode: undefined }, () => []);
   assert.equal(JSON.parse(await inline.execute({ body: "return [verbs({ names: true })];" }, {}))[0], '[unawaited Promise: put await before the verb call]');
 });
+
+test('two Agent calls in one run_code body get distinct names, and resume reaches the one it names', async (t) => {
+  const { root, home } = workspace(t);
+  const body = "const [a, b] = await Promise.all([Agent({ prompt: 'task A', description: 'first task here', subagent_type: 'explore' }), Agent({ prompt: 'task B', description: 'second task here', subagent_type: 'explore' })]);\nconst first = JSON.parse(a).agent;\nconst again = JSON.parse(await Agent({ resume: first, prompt: 'more work', description: 'resume the first' }));\nreturn { names: [first, JSON.parse(b).agent], again: again.result };";
+  const said = (request, text) => request.messages.some((message) => message.role === 'user' && typeof message.content === 'string' && message.content.includes(text));
+  const provider = scriptedProvider((request) => {
+    if (said(request, 'go now')) return request.messages.some((message) => message.role === 'tool') ? { text: 'root done' } : { tools: [{ name: 'run_code', args: { body } }] };
+    if (said(request, 'more work')) return { text: said(request, 'task A') ? 'resumed A' : 'resumed B' };
+    return { text: said(request, 'task A') ? 'report A' : 'report B' };
+  });
+  const session = await createGmSession({ host: createNodeHost({ root, home, fetch: provider.fetch, scope: 'full' }), settings: fakeSettings(), interactive: false });
+  t.after(() => session.close());
+  assert.equal(await session.prompt('go now'), 'root done');
+  const result = JSON.parse(toolMessages(provider.requests.at(-1).body).at(-1).content);
+  assert.equal(new Set(result.names).size, 2, JSON.stringify(result));
+  assert.equal(result.again, 'resumed A');
+});

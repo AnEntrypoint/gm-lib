@@ -155,7 +155,9 @@ export const createAgentTool = ({ host, rootTools, engineOptions, deliver = () =
         if (!agent) reject('unknown_agent', `no subagent named '${name}'.`);
       } else {
         const profile = profileFor(fields.type, profiles);
-        name = nameFor(context.executionId);
+        const base = nameFor(context.executionId);
+        name = base;
+        for (let count = 2; agents.has(name); count++) name = `${base}-${count}`;
         agent = { name, profile, engine: build(profile, fields.model) };
         agents.set(name, agent);
       }
