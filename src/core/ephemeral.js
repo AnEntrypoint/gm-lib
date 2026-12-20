@@ -1,6 +1,7 @@
 const MANIFEST = '.manifest.json';
 const NAME = /^[A-Za-z0-9._-]{1,128}$/;
 const TEST_FILE = /\.test\.(m?js|cjs)$/;
+const FAILURE_CHARS = 4000;
 const IGNORE_LINE = 'work/ephemeral/';
 
 const quoted = (text) => `'${String(text).replace(/'/g, "'\\''")}'`;
@@ -61,7 +62,8 @@ export const createEphemeral = ({ host, workspace, id }) => {
       const runs = await Promise.all(files.map((name) => host.bash(`env -u NODE_TEST_CONTEXT node --test --test-reporter=tap ${quoted(`${area}/${name}`)}`).then((result) => ({ name, result }))));
       passing = new Set(runs.filter(({ result }) => result.exitCode === 0).map(({ name }) => name));
       const tests = runs.flatMap(({ name, result }) => topLevelResults(result.output).map((test) => ({ ...test, file: name })));
-      return { ok: passing.size === files.length, passing: [...passing].sort(), pass: tests.filter((test) => test.ok).length, fail: tests.filter((test) => !test.ok).length, tests };
+      const failures = runs.filter(({ name }) => !passing.has(name)).map(({ name, result }) => ({ file: name, exitCode: result.exitCode, output: String(result.output).slice(-FAILURE_CHARS) }));
+      return { ok: passing.size === files.length, passing: [...passing].sort(), pass: tests.filter((test) => test.ok).length, fail: tests.filter((test) => !test.ok).length, tests, ...(failures.length > 0 ? { failures } : {}) };
     },
     async clean() {
       const { keep } = await manifest();

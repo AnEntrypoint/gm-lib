@@ -112,3 +112,17 @@ test('finish is refused while a changed file has no green check after its last w
   assert.equal(verb.answer, 'verified');
   assert.match(verb.provider.requests[2].body.messages.filter((message) => message.role === 'user').at(-1).content, /changed file not verified after its last write: n\.txt/);
 });
+
+test('tdd_run names each failing file with the tail of its output, so an import error is visible', async (t) => {
+  const { root, home } = sandbox(t);
+  const run = createRun({ host: createNodeHost({ root, home }), id: 'run-failures' });
+  await run.begin();
+  await run.addAsset({ name: 'ok.test.mjs', body: "import test from 'node:test';\ntest('ok', () => {});\n" });
+  await run.addAsset({ name: 'broken.test.mjs', body: "import { parse } from '../src/missing-module.js';\nimport test from 'node:test';\ntest('uses parse', () => parse());\n" });
+  const ran = await run.runAssets();
+  assert.equal(ran.ok, false);
+  assert.deepEqual(ran.passing, ['ok.test.mjs']);
+  assert.deepEqual(ran.failures.map((failure) => failure.file), ['broken.test.mjs']);
+  assert.match(ran.failures[0].output, /missing-module\.js/);
+  await run.cleanAssets();
+});
