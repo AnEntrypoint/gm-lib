@@ -169,7 +169,7 @@ test('a temporary file left in the ticket folder by an interrupted write does no
 
 test('stop ends a ticket whose shell is gone even while a process that escaped the kill holds its output', { skip: process.platform !== 'linux' && 'setsid is how the test escapes the process group' }, async (t) => {
   const { root, env } = setup(t);
-  const id = (await gate(root, env, ['run', 'proj-esc', '--tree', 'v1', '--detach', '--', "setsid sh -c 'echo $$ > escaped.pid; exec sleep 30' & sleep 30"])).stdout.trim();
+  const id = (await gate(root, env, ['run', 'proj-esc', '--tree', 'v1', '--detach', '--', "(setsid sh -c 'echo $$ > escaped.pid; exec sleep 30' &); sleep 30"])).stdout.trim();
   while (!existsSync(join(root, 'escaped.pid')) || readFileSync(join(root, 'escaped.pid'), 'utf8').trim() === '') await new Promise((done) => setTimeout(done, 50));
   const escaped = Number(readFileSync(join(root, 'escaped.pid'), 'utf8'));
   t.after(() => process.kill(escaped));
