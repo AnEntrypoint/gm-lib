@@ -243,3 +243,32 @@ test('wait prints the ticket output before its status line', async (t) => {
   assert.equal(waited.code, 0);
   assert.equal(waited.stdout, `# pass 3\n# fail 0\nPROJ_OUT_DONE 0\n${id} passed 0\n`);
 });
+
+test('help prints the usage and exits 0, and run without a label is a usage error', async (t) => {
+  const { root, env } = setup(t);
+  for (const args of [['--help'], ['help'], ['run', '--help'], ['wait', '-h']]) {
+    const help = await gate(root, env, args);
+    assert.equal(help.code, 0, args.join(' '));
+    assert.match(help.stdout, /^usage: gm gate run <label>.*\nA label starts with proj- \(this folder's name\)/);
+  }
+  const bare = await gate(root, env, []);
+  assert.equal(bare.code, 2);
+  assert.match(bare.stderr, /^usage: gm gate/);
+  const unlabelled = await gate(root, env, ['run', '--', 'true']);
+  assert.equal(unlabelled.code, 2);
+  assert.match(unlabelled.stderr, /^gm gate: a label is required: gm gate run proj-<name> -- <command>\n$/);
+  const unknown = await gate(root, env, ['frob']);
+  assert.equal(unknown.code, 2);
+  assert.match(unknown.stderr, /^gm gate: unknown verb frob\nusage:/);
+  const passthrough = await gate(root, env, ['run', 'proj-help', '--tree', 'v1', '--', 'echo --help']);
+  assert.equal(passthrough.stdout, '--help\nPROJ_HELP_DONE 0\n');
+});
+
+test('a foreground ticket keeps its output for wait like a detached one', async (t) => {
+  const { root, env } = setup(t);
+  assert.equal((await gate(root, env, ['run', 'proj-fg', '--tree', 'v1', '--', 'echo seen; exit 3'])).code, 3);
+  const [ticket] = (await gate(root, env, ['history', '1'])).stdout.split('\n')[1].split(' ');
+  const waited = await gate(root, env, ['wait', ticket]);
+  assert.equal(waited.code, 3);
+  assert.equal(waited.stdout, `seen\nPROJ_FG_DONE 3\n${ticket} failed 3\n`);
+});

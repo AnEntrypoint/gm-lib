@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { killTree } from './process-tree.js';
@@ -51,6 +51,7 @@ export const createGate = ({ root, home, env = process.env, out = (text) => proc
   const slotCount = () => Math.max(1, Number.parseInt(env.GM_GATE_SLOTS ?? '1', 10) || 1);
 
   const checkLabel = (label) => {
+    if (typeof label !== 'string') throw Object.assign(new Error(`a label is required: gm gate run ${project}-<name> -- <command>`), { usage: true });
     if (!LABEL.test(label) || !label.startsWith(`${project}-`)) throw Object.assign(new Error(`label must start with ${project}- and use lowercase letters, digits and dashes: ${label}`), { usage: true });
   };
 
@@ -107,12 +108,12 @@ export const createGate = ({ root, home, env = process.env, out = (text) => proc
     active.delete(ticket.id);
     const latest = readTicket(ticket.id);
     const status = latest.cancelled ? 'cancelled' : code === 0 ? 'passed' : 'failed';
+    sink(`${partOf(ticket.label)}_DONE ${code}\n`);
     const finished = { ...running, status, exitCode: code, endedAt: new Date().toISOString(), childPid: undefined };
     writeTicket(finished);
     appendFileSync(historyPath, `${JSON.stringify(finished)}\n`);
     if (status === 'passed' && ticket.cacheable !== false) await withLock(passedPath, () => writeJson(passedPath, { ...passedTable(), [passedKey(ticket)]: true }));
     rmSync(slot, { force: true });
-    sink(`${partOf(ticket.label)}_DONE ${code}\n`);
     return finished;
   };
 
@@ -129,8 +130,14 @@ export const createGate = ({ root, home, env = process.env, out = (text) => proc
         return { status: 'cached', exitCode: 0 };
       }
       writeTicket(ticket);
-      if (!detach) return execute(ticket, sink);
       const result = join(dir, 'results', `${ticket.id}.log`);
+      if (!detach) {
+        writeFileSync(result, '');
+        return execute(ticket, (text) => {
+          appendFileSync(result, text);
+          sink(text);
+        });
+      }
       const fd = openSync(result, 'w');
       const child = spawn(process.execPath, [BIN, 'gate', 'exec', ticket.id, '--root', root, '--home', home], { cwd: root, env, detached: true, windowsHide: true, stdio: ['ignore', fd, fd] });
       child.unref();
@@ -207,8 +214,15 @@ const VALUED = new Set(['--root', '--home', '--timeout', '--tree']);
 
 const positionals = (args) => args.filter((arg, at) => !arg.startsWith('--') && !VALUED.has(args[at - 1]));
 
+const gateUsage = (root) => `usage: gm gate run <label> [--tree T] [--force] [--detach] -- <command> | exec <id> | wait <id> [--timeout ms] | stop <id> | wake [--timeout ms] | list | history [n] | help\nA label starts with ${projectOf(root)}- (this folder's name) and holds lowercase letters, digits and dashes. --detach prints the ticket id for wait and stop; list and history show every ticket's id.\n`;
+
 export const runGateCommand = async (argv, { root, home, env = process.env, stdout, stderr }) => {
   const [verb, ...rest] = argv;
+  const options = rest.includes('--') ? rest.slice(0, rest.indexOf('--')) : rest;
+  if (verb === undefined || ['-h', '--help', 'help'].includes(verb) || options.includes('--help') || options.includes('-h')) {
+    (verb === undefined ? stderr : stdout).write(gateUsage(flagValue(rest, '--root') ?? root));
+    return verb === undefined ? 2 : 0;
+  }
   const gate = createGate({ root: flagValue(rest, '--root') ?? root, home: flagValue(rest, '--home') ?? home, env, out: (text) => stdout.write(text) });
   const interrupt = () => gate.interrupt();
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, interrupt);
@@ -256,7 +270,7 @@ export const runGateCommand = async (argv, { root, home, env = process.env, stdo
       for (const ticket of tickets) stdout.write(`${ticket.id} ${ticket.label} ${ticket.tree} ${ticket.status} ${ticket.exitCode} ${ticket.startedAt} ${ticket.endedAt} ${JSON.stringify(ticket.command ?? '')}\n`);
       return 0;
     }
-    stderr.write('usage: gm gate run <label> [--tree T] [--force] [--detach] -- <command> | exec <id> | wait <id> [--timeout ms] | stop <id> | list | history [n]\n');
+    stderr.write(`gm gate: unknown verb ${verb}\n${gateUsage(flagValue(rest, '--root') ?? root)}`);
     return 2;
   } catch (error) {
     stderr.write(`gm gate: ${error.message}\n`);
