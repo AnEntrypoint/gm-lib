@@ -312,3 +312,14 @@ test('a Bash verb with no timeout is stopped at its run_code body deadline inste
   await sleep(2500);
   assert.equal(existsSync(join(dir, 'late.txt')), false);
 });
+
+test('scrubbedParentEnv drops git\'s GIT_CONFIG_COUNT, KEY_n and VALUE_n together, so git in a Bash call still parses its config', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gm-lib-gitenv-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const parent = { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.extraHeader', GIT_CONFIG_VALUE_0: 'Authorization: Basic c2VjcmV0', git_config_value_1: 'x' };
+  assert.deepEqual(Object.keys(scrubbedParentEnv(parent)).sort(), ['HOME', 'PATH']);
+  if (process.platform === 'win32') return;
+  const { bash } = createNodeBash({ root: dir, env: parent });
+  const result = await bash('git init -q && git status --short; echo "exit $?"');
+  assert.equal(result.output.trim(), 'exit 0');
+});
