@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { execFile, spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -120,13 +120,39 @@ test('a timeout or count that is not a whole number is a usage error, not a wait
   const { root, env } = setup(t);
   await gate(root, env, ['run', 'proj-one', '--tree', 'v1', '--', 'true']);
   await gate(root, env, ['run', 'proj-two', '--tree', 'v1', '--', 'true']);
-  const id = (await gate(root, env, ['run', 'proj-slow', '--tree', 'v1', '--detach', '--', 'sleep 30'])).stdout.trim();
-  t.after(() => gate(root, env, ['stop', id]));
+  const id = (await gate(root, env, ['run', 'proj-slow', '--tree', 'v1', '--detach', '--', 'true'])).stdout.trim();
   const bad = await gate(root, env, ['wait', id, '--timeout', 'soon']);
   assert.equal(bad.code, 2);
   assert.match(bad.stderr, /--timeout must be a whole number; got "soon"/);
   assert.equal((await gate(root, env, ['wake', '--timeout', '-5'])).code, 2);
   assert.match((await gate(root, env, ['wait', 'proj-missing-1'])).stderr, /no ticket proj-missing-1; gm gate list shows the tickets/);
   assert.equal((await gate(root, env, ['history', '0'])).stdout, '');
-  assert.match((await gate(root, env, ['history', '--home', env.HOME, '1'])).stdout, /^proj-two v1 passed 0 /);
+  assert.match((await gate(root, env, ['history', '--home', env.HOME, '1'])).stdout, /^proj-(two|slow) v1 passed 0 /);
+  assert.equal((await gate(root, env, ['wait', id])).code, 0);
+});
+
+test('an interrupted foreground ticket stops its command and is recorded cancelled', { skip: process.platform === 'win32' && 'a signal sent to a Windows process cannot be caught' }, async (t) => {
+  const { root, env } = setup(t);
+  const child = spawn(process.execPath, [BIN, 'gate', 'run', 'proj-int', '--tree', 'v1', '--', 'sleep 30 & echo $! > sleeper.pid; wait'], { cwd: root, env });
+  let output = '';
+  child.stdout.on('data', (chunk) => {
+    output += chunk;
+  });
+  const exited = new Promise((done) => child.on('close', done));
+  while (!existsSync(join(root, 'sleeper.pid')) || readFileSync(join(root, 'sleeper.pid'), 'utf8').trim() === '') await new Promise((done) => setTimeout(done, 50));
+  const sleeper = Number(readFileSync(join(root, 'sleeper.pid'), 'utf8'));
+  child.kill('SIGINT');
+  assert.equal(await exited, 143);
+  assert.match(output, /PROJ_INT_DONE 143\n$/);
+  assert.match((await gate(root, env, ['list'])).stdout, /proj-int-\S+ cancelled v1 143/);
+  const gone = () => {
+    try {
+      process.kill(sleeper, 0);
+    } catch {
+      return true;
+    }
+    return existsSync(`/proc/${sleeper}/stat`) && /^[ZX]$/.test(readFileSync(`/proc/${sleeper}/stat`, 'utf8').split(') ')[1][0]);
+  };
+  for (let at = 0; at < 60 && !gone(); at++) await new Promise((done) => setTimeout(done, 50));
+  assert.ok(gone(), `pid ${sleeper} of the ticket's command is still alive`);
 });

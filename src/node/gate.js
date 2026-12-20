@@ -33,6 +33,7 @@ export const createGate = ({ root, home, env = process.env, out = (text) => proc
   };
   const writeTicket = (ticket) => writeJson(ticketPath(ticket.id), ticket);
   const passedTable = () => readJson(passedPath, {});
+  const active = new Map();
   const slotCount = () => Math.max(1, Number.parseInt(env.GM_GATE_SLOTS ?? '1', 10) || 1);
 
   const checkLabel = (label) => {
@@ -70,6 +71,7 @@ export const createGate = ({ root, home, env = process.env, out = (text) => proc
     writeTicket(running);
     const child = spawn('bash', ['-c', ticket.command], { cwd: root, env: { ...env, GATE_TREE: ticket.tree, GATE_LABEL: ticket.label }, detached: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     writeTicket({ ...running, childPid: child.pid });
+    active.set(ticket.id, child);
     const decoders = { stdout: new TextDecoder(), stderr: new TextDecoder() };
     for (const name of ['stdout', 'stderr']) child[name].on('data', (chunk) => sink(decoders[name].decode(chunk, { stream: true })));
     const code = await new Promise((done) => {
@@ -83,6 +85,7 @@ export const createGate = ({ root, home, env = process.env, out = (text) => proc
       const rest = decoder.decode();
       if (rest) sink(rest);
     }
+    active.delete(ticket.id);
     const latest = readTicket(ticket.id);
     const status = latest.cancelled ? 'cancelled' : code === 0 ? 'passed' : 'failed';
     const finished = { ...running, status, exitCode: code, endedAt: new Date().toISOString(), childPid: undefined };
@@ -125,6 +128,15 @@ export const createGate = ({ root, home, env = process.env, out = (text) => proc
         if (Date.now() >= until) return { ...ticket, timedOut: true };
         await sleep(100);
       }
+    },
+    interrupt() {
+      for (const [id, child] of active) {
+        writeTicket({ ...readTicket(id), cancelled: true });
+        try {
+          killTree(child.pid);
+        } catch {}
+      }
+      return active.size;
     },
     stop(id) {
       const ticket = readTicket(id);
@@ -171,6 +183,8 @@ const positionals = (args) => args.filter((arg, at) => !arg.startsWith('--') && 
 export const runGateCommand = async (argv, { root, home, env = process.env, stdout, stderr }) => {
   const [verb, ...rest] = argv;
   const gate = createGate({ root: flagValue(rest, '--root') ?? root, home: flagValue(rest, '--home') ?? home, env, out: (text) => stdout.write(text) });
+  const interrupt = () => gate.interrupt();
+  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, interrupt);
   try {
     if (verb === 'run') {
       const separator = rest.indexOf('--');
@@ -214,5 +228,7 @@ export const runGateCommand = async (argv, { root, home, env = process.env, stdo
   } catch (error) {
     stderr.write(`gm gate: ${error.message}\n`);
     return error.usage ? 2 : 1;
+  } finally {
+    for (const signal of ['SIGINT', 'SIGTERM']) process.off(signal, interrupt);
   }
 };
