@@ -93,6 +93,21 @@ const redactEnvLine = (line) => {
 
 const redactEnv = (text) => text.split('\n').map(redactEnvLine).join('\n');
 
+const pathQueues = new WeakMap();
+
+const serialFor = (host) => {
+  if (!pathQueues.has(host)) pathQueues.set(host, new Map());
+  const queues = pathQueues.get(host);
+  return (key, work) => {
+    const next = (queues.get(key) ?? Promise.resolve()).catch(() => {}).then(work);
+    queues.set(key, next);
+    next.catch(() => {}).finally(() => {
+      if (queues.get(key) === next) queues.delete(key);
+    });
+    return next;
+  };
+};
+
 const makeOp = (host) => async (payload) => {
   if (typeof host.fsOp !== 'function') throw new Error(UNAVAILABLE('file access'));
   return host.fsOp(payload);
@@ -281,7 +296,7 @@ const readTool = (host, op, tracker) => ({
 
 const WRITE_FIELDS = ['path', 'content', 'mode'];
 
-const writeTool = (host, op) => ({
+const writeTool = (host, op, serial) => ({
   name: 'write_file',
   description: 'Create a file, or overwrite one, with the complete content given. mode=append adds content to the end of the file instead.',
   inputSchema: object({
@@ -299,7 +314,7 @@ const writeTool = (host, op) => ({
     if (byteLength(content) > PREPARATION_LIMIT) failure('write_file failed: content exceeds the 4 MiB preparation limit');
     let result;
     try {
-      result = await op({ op: 'write', path, content, append: mode === 'append' });
+      result = await serial(absolutePath(path), () => op({ op: 'write', path, content, append: mode === 'append' }));
     } catch (error) {
       if (error?.message === UNAVAILABLE('file access')) throw error;
       failure(`write_file failed: ${String(error?.message ?? error)}`);
@@ -349,7 +364,7 @@ const EDIT_ALIASES = { old: 'old_string', new: 'new_string', replaceAll: 'replac
 
 const editAliases = (input) => (input !== null && typeof input === 'object' && !Array.isArray(input) ? Object.fromEntries(Object.entries(input).map(([key, value]) => [EDIT_ALIASES[key] ?? key, value])) : input);
 
-const editTool = (host, op) => ({
+const editTool = (host, op, serial) => ({
   name: 'edit_file',
   description: 'Replace old_string with new_string in an existing file. old_string must match the file exactly, including whitespace, and appear exactly once unless replace_all is true, which replaces every occurrence.',
   inputSchema: object({
@@ -369,22 +384,24 @@ const editTool = (host, op) => ({
     if (oldString === newString) failure('edit_file failed: old_string and new_string are identical');
     if (byteLength(oldString) > PREPARATION_LIMIT) failure('edit_file failed: old_string exceeds the 4 MiB preparation limit');
     if (byteLength(newString) > PREPARATION_LIMIT) failure('edit_file failed: new_string exceeds the 4 MiB preparation limit');
-    let file;
-    try {
-      file = await op({ op: 'read', path, maxBytes: 16 * 1024 * 1024 });
-    } catch (error) {
-      if (error?.message === UNAVAILABLE('file access')) throw error;
-      const kind = errorKind(error);
-      if (kind === 'FileTooBig') failure('file mutation preparation failed: the file is larger than the 16 MiB limit for edit_file and write_file; make the change with a shell command instead');
-      if (kind === 'IsDir') failure('file mutation preparation failed: target is not a regular file');
-      failure('file mutation preparation failed: approved filesystem identity changed');
-    }
-    if (file.binary) failure('file mutation preparation failed: target is not a regular file');
-    const next = applyEdit(file.text, { oldString, newString, replaceAll });
-    const bytes = byteLength(next);
-    if (bytes > 16 * 1024 * 1024) failure('edit_file failed: the edit would make the file larger than the 16 MiB limit for edit_file; make the change with a shell command instead');
-    const result = await op({ op: 'write', path, content: next });
-    return `edited ${shownPath(result.path)} (${result.bytes} bytes)`;
+    return serial(absolutePath(path), async () => {
+      let file;
+      try {
+        file = await op({ op: 'read', path, maxBytes: 16 * 1024 * 1024 });
+      } catch (error) {
+        if (error?.message === UNAVAILABLE('file access')) throw error;
+        const kind = errorKind(error);
+        if (kind === 'FileTooBig') failure('file mutation preparation failed: the file is larger than the 16 MiB limit for edit_file and write_file; make the change with a shell command instead');
+        if (kind === 'IsDir') failure('file mutation preparation failed: target is not a regular file');
+        failure('file mutation preparation failed: approved filesystem identity changed');
+      }
+      if (file.binary) failure('file mutation preparation failed: target is not a regular file');
+      const next = applyEdit(file.text, { oldString, newString, replaceAll });
+      const bytes = byteLength(next);
+      if (bytes > 16 * 1024 * 1024) failure('edit_file failed: the edit would make the file larger than the 16 MiB limit for edit_file; make the change with a shell command instead');
+      const result = await op({ op: 'write', path, content: next });
+      return `edited ${shownPath(result.path)} (${result.bytes} bytes)`;
+    });
   },
 });
 
@@ -731,5 +748,6 @@ const grepTool = (host, op) => ({
 export const createFileTools = (host) => {
   const op = makeOp(host);
   const tracker = new Map();
-  return [readTool(host, op, tracker), globTool(host, op), grepTool(host, op), editTool(host, op), writeTool(host, op)];
+  const serial = serialFor(host);
+  return [readTool(host, op, tracker), globTool(host, op), grepTool(host, op), editTool(host, op, serial), writeTool(host, op, serial)];
 };

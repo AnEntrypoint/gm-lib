@@ -58,7 +58,8 @@ export const createUndo = (fsOp, { resolve = (path) => path } = {}) => {
         tool.execute = async (input, context) => {
           const turn = turns.at(-1);
           const key = typeof input?.path === 'string' ? resolve(input.path) : null;
-          if (turn && key !== null && !turn.has(key)) turn.set(key, { path: input.path, before: await read(input.path) });
+          if (turn && key !== null && !turn.has(key)) turn.set(key, { path: input.path, before: read(input.path) });
+          if (turn && key !== null) await turn.get(key).before;
           return run(input, context);
         };
       }
@@ -66,7 +67,8 @@ export const createUndo = (fsOp, { resolve = (path) => path } = {}) => {
     },
     async undo() {
       const turn = turns.pop() ?? new Map();
-      for (const { path, before } of turn.values()) {
+      for (const { path, before: pending } of turn.values()) {
+        const before = await pending;
         if (before === undefined) continue;
         if (before === null) await fsOp({ op: 'remove', path, force: true });
         else await fsOp({ op: 'write', path, content: before });
@@ -75,7 +77,8 @@ export const createUndo = (fsOp, { resolve = (path) => path } = {}) => {
     },
     async diff() {
       const out = [];
-      for (const { path, before } of (turns.at(-1) ?? new Map()).values()) {
+      for (const { path, before: pending } of (turns.at(-1) ?? new Map()).values()) {
+        const before = await pending;
         const after = await read(path);
         if (typeof before !== 'string' && before !== null) continue;
         const patch = unifiedDiff(path, before ?? '', after ?? '');

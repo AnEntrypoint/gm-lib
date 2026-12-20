@@ -8,6 +8,7 @@ import * as nodePath from 'node:path';
 import { join } from 'node:path';
 import { createFileTools } from '../src/core/file-tools.js';
 import { createFsOps } from '../src/core/fs-ops.js';
+import { createUndo } from '../src/core/undo.js';
 
 const workspace = (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gm-lib-file-tools-'));
@@ -40,4 +41,23 @@ test('edit_file matches a multi-line old_string in a CRLF file and keeps the fil
   await tools.edit_file.execute({ path: 'mixed.txt', old_string: 'b\nc', new_string: 'B\nC' });
   assert.equal(nodeFs.readFileSync(join(dir, 'mixed.txt'), 'utf8'), 'a\r\nB\nC\n');
   await assert.rejects(tools.edit_file.execute({ path: 'mixed.txt', old_string: 'a\nB', new_string: 'x' }), /old_string not found/);
+});
+
+test('concurrent edits and appends to one file all land, and undo restores the content from before the first', async (t) => {
+  const { dir, host } = workspace(t);
+  const tools = Object.fromEntries(createUndo(host.fsOp).wrap(createFileTools(host)).map((tool) => [tool.name, tool]));
+  writeFileSync(join(dir, 'f.txt'), 'alpha\nbeta\ngamma\n');
+  await Promise.all([
+    tools.edit_file.execute({ path: 'f.txt', old_string: 'alpha', new_string: 'ALPHA' }),
+    tools.edit_file.execute({ path: join(dir, 'f.txt'), old_string: 'gamma', new_string: 'GAMMA' }),
+    tools.write_file.execute({ path: 'f.txt', content: 'delta\n', mode: 'append' }),
+  ]);
+  assert.equal(nodeFs.readFileSync(join(dir, 'f.txt'), 'utf8'), 'ALPHA\nbeta\nGAMMA\ndelta\n');
+  const undo = createUndo(host.fsOp);
+  const wrapped = Object.fromEntries(undo.wrap(createFileTools(host)).map((tool) => [tool.name, tool]));
+  undo.begin();
+  await Promise.all([wrapped.edit_file.execute({ path: 'f.txt', old_string: 'beta', new_string: 'BETA' }), wrapped.edit_file.execute({ path: 'f.txt', old_string: 'delta', new_string: 'DELTA' })]);
+  assert.equal(nodeFs.readFileSync(join(dir, 'f.txt'), 'utf8'), 'ALPHA\nBETA\nGAMMA\nDELTA\n');
+  await undo.undo();
+  assert.equal(nodeFs.readFileSync(join(dir, 'f.txt'), 'utf8'), 'ALPHA\nbeta\nGAMMA\ndelta\n');
 });
