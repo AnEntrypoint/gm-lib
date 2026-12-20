@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -155,4 +155,14 @@ test('an interrupted foreground ticket stops its command and is recorded cancell
   };
   for (let at = 0; at < 60 && !gone(); at++) await new Promise((done) => setTimeout(done, 50));
   assert.ok(gone(), `pid ${sleeper} of the ticket's command is still alive`);
+});
+
+test('a temporary file left in the ticket folder by an interrupted write does not break list, wake or cycle', async (t) => {
+  const { root, env } = setup(t);
+  await gate(root, env, ['run', 'proj-a', '--tree', 'v1', '--', 'true']);
+  writeFileSync(join(env.HOME, '.gm', 'gate', 'tickets', 'proj-a-zz.json.4242.tmp'), '{"id":');
+  const list = await gate(root, env, ['list']);
+  assert.equal(list.code, 0, list.stderr);
+  assert.match(list.stdout, /^proj-a-\S+ passed v1 0\n$/);
+  assert.equal((await gate(root, env, ['wake', '--timeout', '50'])).code, 124);
 });

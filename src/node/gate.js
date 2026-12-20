@@ -32,6 +32,7 @@ export const createGate = ({ root, home, env = process.env, out = (text) => proc
     return readJson(ticketPath(id));
   };
   const writeTicket = (ticket) => writeJson(ticketPath(ticket.id), ticket);
+  const tickets = () => readdirSync(join(dir, 'tickets')).filter((file) => file.endsWith('.json')).map((file) => readJson(join(dir, 'tickets', file), null)).filter((ticket) => ticket !== null);
   const passedTable = () => readJson(passedPath, {});
   const active = new Map();
   const slotCount = () => Math.max(1, Number.parseInt(env.GM_GATE_SLOTS ?? '1', 10) || 1);
@@ -148,21 +149,20 @@ export const createGate = ({ root, home, env = process.env, out = (text) => proc
       return true;
     },
     list() {
-      return readdirSync(join(dir, 'tickets')).map((file) => readTicket(file.slice(0, -5))).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+      return tickets().sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
     },
     history(count = 10) {
       if (!existsSync(historyPath)) return [];
       return count === 0 ? [] : readFileSync(historyPath, 'utf8').trim().split('\n').filter(Boolean).slice(-count).map((line) => JSON.parse(line));
     },
     async wake(timeoutMs) {
-      const open = () => readdirSync(join(dir, 'tickets')).map((file) => file.slice(0, -5)).filter((id) => !FINAL.includes(readTicket(id).status));
-      const watched = open();
+      const watched = tickets().filter((ticket) => !FINAL.includes(ticket.status)).map((ticket) => ticket.id);
       if (watched.length === 0) return null;
       const until = Date.now() + timeoutMs;
       for (;;) {
         for (const id of watched) {
-          const ticket = readTicket(id);
-          if (FINAL.includes(ticket.status)) return ticket;
+          const ticket = readJson(ticketPath(id), null);
+          if (ticket !== null && FINAL.includes(ticket.status)) return ticket;
         }
         if (Date.now() >= until) return null;
         await sleep(100);
