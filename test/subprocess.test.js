@@ -289,3 +289,14 @@ test('the inspector sees a live process tree and a shell blocked on stdin', { sk
     await handle.waitForExit();
   }
 });
+
+test('a Bash call that times out stops only its own command, not a call running beside it', async (t) => {
+  const host = createNodeHost({ root: process.cwd(), home: tmpdir() });
+  const tool = createBashTool(host);
+  const [slow, beside] = await Promise.allSettled([tool.execute({ command: 'sleep 5', timeout: 1 }), tool.execute({ command: 'sleep 2; echo beside-finished' })]);
+  assert.equal(slow.status, 'rejected');
+  assert.match(slow.reason.message, /TimeoutExpired/);
+  assert.equal(beside.status, 'fulfilled');
+  assert.match(beside.value, /"exit_code":0.*beside-finished/s);
+  assert.equal(createNodeHost({ root: process.cwd(), home: tmpdir(), bash: async () => ({ output: '', exitCode: 0 }) }).bashCancelsBySignal, false);
+});

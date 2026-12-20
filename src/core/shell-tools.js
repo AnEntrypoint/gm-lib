@@ -105,16 +105,18 @@ export const createBashTool = (host) => ({
       host.journal?.({ type: 'bash.call', at: Math.round(started), ms: Math.round(performance.now() - started), outcome, exitCode: exitCode ?? null, command: command.slice(0, 160) });
     };
     let timer;
+    const call = new AbortController();
     const stuck = seconds === null ? null : new Promise((resolve) => {
       timer = setTimeout(() => {
-        host.cancelBash?.();
+        call.abort();
+        if (host.bashCancelsBySignal !== true) host.cancelBash?.();
         resolve({ timedOut: true });
       }, Math.min(seconds * 1000, 2147483647));
     });
     const onAbort = () => host.cancelBash?.();
     context?.signal?.addEventListener('abort', onAbort, { once: true });
     try {
-      const running = Promise.resolve(host.bash(command));
+      const running = Promise.resolve(host.bash(command, { signal: call.signal }));
       const result = await (stuck ? Promise.race([running, stuck]) : running);
       const duration = Math.round(performance.now() - started);
       if (result?.timedOut) {

@@ -55,7 +55,7 @@ export const nodeEnvironmentPrompt = (root) => [
 export const createNodeBash = ({ root, shell = 'bash', env = process.env, scrubEnv = true, maxOutputBytes = MAX_OUTPUT_BYTES, maxSpillBytes = MAX_SPILL_BYTES }) => {
   const spawned = new Map();
   const running = new Set();
-  const bash = async (command) => {
+  const bash = async (command, { signal } = {}) => {
     let handle;
     try {
       handle = spawnSubprocess({
@@ -72,12 +72,16 @@ export const createNodeBash = ({ root, shell = 'bash', env = process.env, scrubE
     }
     running.add(handle);
     spawned.set(handle.pid, { startedAt: Date.now(), handle });
+    const stop = () => handle.terminate();
+    if (signal?.aborted) stop();
+    else signal?.addEventListener('abort', stop, { once: true });
     try {
       const { exitCode, signal } = await handle.done;
       return { output: boundedText(handle.collected.stdout.finalize()), exitCode: exitCode ?? (signal ? 128 + (signal === 'SIGKILL' ? 9 : 15) : 130) };
     } catch (error) {
       return { output: boundedText(handle.collected.stdout.finalize()) + String(error?.message ?? error), exitCode: 127 };
     } finally {
+      signal?.removeEventListener('abort', stop);
       running.delete(handle);
       if (!handle.alive()) spawned.delete(handle.pid);
     }
@@ -114,6 +118,7 @@ export const createNodeHost = ({ root = process.cwd(), home = homedir(), shell =
     fsOp: createFsOps(nodeFs, { root: workspace, path: nodePath }),
     withLock: (key, work) => withLock(key, work),
     bash,
+    bashCancelsBySignal: !Object.hasOwn(overrides, 'bash'),
     cancelBash,
     stopOrphans,
     runCode: createNodeRunCode(workspace),
