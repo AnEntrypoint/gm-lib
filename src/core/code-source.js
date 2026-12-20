@@ -25,7 +25,16 @@ export const consoleSink = () => {
   return { api: { log: write, info: write, debug: write, warn: write, error: write }, text: () => lines.map((line) => `${line}\n`).join(''), dropped: () => dropped };
 };
 
-export const plainValue = (value) => (value === undefined ? null : JSON.parse(JSON.stringify(value) ?? 'null'));
+export const UNAWAITED = '[unawaited Promise: put await before the verb call]';
+
+export const UNCALLED = '[function: not called; a verb is called as await name(args)]';
+
+const settledOnly = (key, value) => {
+  if (typeof value === 'function') return UNCALLED;
+  return value !== null && typeof value === 'object' && typeof value.then === 'function' ? UNAWAITED : value;
+};
+
+export const plainValue = (value) => (value === undefined ? null : JSON.parse(JSON.stringify(value, settledOnly) ?? 'null'));
 
 export const gmModuleId = (id) => `gm@${id}`;
 

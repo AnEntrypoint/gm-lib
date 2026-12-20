@@ -311,3 +311,15 @@ test('the Node environment prompt overrides the base prompt\'s background-task a
   assert.match(host.environmentPrompt, /background tasks and WaitFor does not apply here: the Bash tool has no run_in_background, WaitFor, TaskOutput or TaskStop/);
   assert.match(host.environmentPrompt, /in the foreground with a `timeout` in seconds/);
 });
+
+test('a run_code body that returns a verb call it did not await, or a verb it did not call, gets a marker instead of an empty object or a dropped key', async (t) => {
+  const { root } = workspace(t);
+  const tool = createRunCodeTool(createNodeHost({ root }), () => []);
+  assert.match(tool.description, /calls a verb and returns a promise, so await it/);
+  const value = JSON.parse(await tool.execute({ body: "return { info: verbs({ name: 'fs_stat' }), names: await verbs({ names: true }), fs_stat };" }, {}));
+  assert.equal(value.info, '[unawaited Promise: put await before the verb call]');
+  assert.equal(value.fs_stat, '[function: not called; a verb is called as await name(args)]');
+  assert.ok(value.names.includes('fs_stat'));
+  const inline = createRunCodeTool({ ...createNodeHost({ root }), runCode: undefined }, () => []);
+  assert.equal(JSON.parse(await inline.execute({ body: "return [verbs({ names: true })];" }, {}))[0], '[unawaited Promise: put await before the verb call]');
+});
