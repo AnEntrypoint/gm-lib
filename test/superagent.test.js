@@ -273,3 +273,15 @@ test('an interrupted instruct stops the peer turn and journals it', { skip: proc
   assert.deepEqual(kinds.slice(-2), ['stop', 'turn']);
   assert.throws(() => process.kill(pid, 0));
 });
+
+test('list_projects names the workspace and the folder the project names are in, and the root is told to start a peer on its workspace for unnamed work', async (t) => {
+  const fx = fixture(t);
+  const listed = createSuperagent({ root: fx.ws, home: fx.home, env: fx.env }).list();
+  assert.deepEqual(listed, { workspace: fx.ws, projectsDir: join(fx.ws, '..'), peers: [], projects: ['alpha'] });
+  const provider = scriptedProvider([{ text: 'ready' }]);
+  const host = createNodeHost({ root: fx.ws, home: fx.home, fetch: provider.fetch, superagentTools: () => createSuperagentTools(createSuperagent({ root: fx.ws, home: fx.home, env: fx.env })) });
+  const session = await createGmSession({ host, settings: fakeSettings(), interactive: false, scope: 'superagent' });
+  t.after(() => session.close());
+  await session.prompt('hello');
+  assert.ok(provider.requests[0].body.messages[0].content.includes(`A task that names no project is about this workspace: start a peer on \`${fx.ws}\` for it.`));
+});

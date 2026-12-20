@@ -134,7 +134,7 @@ export const createSuperagent = ({ root, home, env = process.env, projectsRoot =
     stop,
     status: (name) => (name ? statusOf(peerOf(name)) : Object.values(peers()).map(statusOf)),
     journal: (name, count = 10) => (count === 0 ? [] : linesOf(journalOf(name)).slice(-count)),
-    list: () => ({ peers: Object.keys(peers()), projects: namesIn(projectsRoot, (name) => existsSync(join(projectsRoot, name, 'AGENTS.md')) || existsSync(join(projectsRoot, name, '.git'))) }),
+    list: () => ({ workspace: resolve(root), projectsDir: resolve(projectsRoot), peers: Object.keys(peers()), projects: namesIn(projectsRoot, (name) => existsSync(join(projectsRoot, name, 'AGENTS.md')) || existsSync(join(projectsRoot, name, '.git'))) }),
     decisions,
     reconcile() {
       const ledger = decisions().map((line) => Number(/^- D(\d+) /.exec(line)[1]));

@@ -58,6 +58,7 @@ export const nodeSuperagentEnvironmentPrompt = (root) => [
   '',
   `- You run in a terminal on the user's computer through gm, a Node CLI, as the superagent dispatcher. Your workspace is \`${root}\`; specs/, specs/queue/ and specs/decisions.md are read from it.`,
   '- Your only tools are list_projects, start, status, instruct, journal, stop and cycle. There is no Bash, run_code, file, git, gate or subagent tool here, so every such step is an instruct to a peer.',
+  `- list_projects returns workspace (this folder), projectsDir (its parent) and projects, the names of the folders in projectsDir that hold an AGENTS.md or a .git. A task that names no project is about this workspace: start a peer on \`${root}\` for it.`,
   '- Each peer is its own `gm -p --scope full` process in its folder, with every tool, on the model and provider this dispatcher was started with. A peer starts gate tickets from its own shell with `gm gate run`, and cycle shows them.',
 ].join('\n');
 
