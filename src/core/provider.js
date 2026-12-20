@@ -173,8 +173,18 @@ async function* sseEvents(body, signal) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+  let data = [];
   const onAbort = () => reader.cancel().catch(() => {});
   signal?.addEventListener('abort', onAbort, { once: true });
+  const line = (text) => {
+    if (text === '') {
+      const event = data.join('\n');
+      data = [];
+      return event;
+    }
+    if (text.startsWith('data:')) data.push(text.slice(5).trimStart());
+    return '';
+  };
   try {
     for (;;) {
       let read;
@@ -184,18 +194,18 @@ async function* sseEvents(body, signal) {
         throw Object.assign(new Error(String(error?.message ?? error)), { streamRead: true, cause: error });
       }
       const { value, done } = read;
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      let at = buffer.search(/\r?\n\r?\n/);
-      while (at !== -1) {
-        const block = buffer.slice(0, at);
-        buffer = buffer.slice(at + (buffer[at] === '\r' ? 4 : 2));
-        const data = block.split(/\r?\n/).filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trimStart()).join('\n');
-        if (data) yield data;
-        at = buffer.search(/\r?\n\r?\n/);
+      buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+      const cut = !done && buffer.endsWith('\r') ? buffer.length - 1 : buffer.length;
+      const lines = buffer.slice(0, cut).split(/\r\n|\r|\n/);
+      buffer = lines.pop() + buffer.slice(cut);
+      for (const text of lines) {
+        const event = line(text);
+        if (event) yield event;
       }
+      if (done) break;
     }
-    if (buffer.trim().startsWith('data:')) yield buffer.trim().slice(5).trimStart();
+    const event = line(buffer) || line('');
+    if (event) yield event;
   } finally {
     signal?.removeEventListener('abort', onAbort);
     await reader.cancel().catch(() => {});

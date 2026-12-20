@@ -86,3 +86,19 @@ test('parallel callers on auto share one model discovery', async () => {
   await Promise.all([1, 2, 3].map(() => callModel({ provider, apiKey: 'shared-discovery', system: '', messages: message, tools: [], fetch, onEvent() {} })));
   assert.deepEqual(hits, { key: 1, models: 1 });
 });
+
+test('the stream parser splits events on any line ending, in any chunking, and keeps a character split across chunks', async () => {
+  const chunk = (delta, finish = null) => JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish }] });
+  const bytes = new TextEncoder().encode(`: comment\r\ndata: ${chunk({ content: 'A' })}\r\n\ndata: ${chunk({ content: 'B' })}\r\rdata: ${chunk({ content: 'Ω' })}\n\ndata: ${chunk({}, 'stop')}\r\n\r\ndata: [DONE]`);
+  const provider = resolveProvider(fakeSettings({ baseUrl: 'https://fake.invalid/v1' }));
+  for (const size of [1, 2, 5, bytes.length]) {
+    const fetch = async () => new Response(new ReadableStream({
+      start(controller) {
+        for (let at = 0; at < bytes.length; at += size) controller.enqueue(bytes.slice(at, at + size));
+        controller.close();
+      },
+    }), { status: 200 });
+    const result = await callModel({ provider, apiKey: 'k-lines', system: '', messages: message, tools: [], fetch });
+    assert.equal(result.text, 'ABΩ', `chunks of ${size} bytes`);
+  }
+});
