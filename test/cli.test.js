@@ -52,6 +52,19 @@ test('gm -p under the default surface runs its turn through run_code alone', asy
   assert.deepEqual(server.requests[0].body.tools.map((tool) => tool.function.name), ['run_code']);
 });
 
+test('gm -p --trace writes each call as it starts, names a run_code body, and keeps the lines when the turn then fails', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gm-lib-cli-trace-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  const server = await startProviderServer([
+    { tools: [{ name: 'run_code', args: { body: "return await Bash({ command: 'echo traced' });" } }] },
+    { status: 400, error: 'bad request after the tool' },
+  ]);
+  t.after(() => server.close());
+  const failed = await run(process.execPath, [BIN, '--base-url', server.url, '-m', 'fake/model', '--scope', 'full', '--trace', '-p', 'do it'], { cwd: dir, env: { PATH: process.env.PATH, HOME: dir, USERPROFILE: dir, GM_API_KEY: 'k' } }).then(() => null, (error) => error);
+  assert.equal(failed?.code, 1);
+  assert.match(failed.stderr, /^\[run_code return await Bash\(\{ command: 'echo traced' \}\);\]\ngm: .*HTTP 400: bad request after the tool/);
+});
+
 test('gm check runs from a directory with no git repository', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gm-lib-nogit-'));
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));

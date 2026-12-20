@@ -5,8 +5,7 @@ export const runNodePrint = async ({ host, prompt, settings, resume = null, sess
   const onSignal = () => controller.abort();
   process.once('SIGINT', onSignal);
   try {
-    const result = await runGmHeadless({ host, prompt, settings, resume, sessionId, trace, permissionMode, signal: controller.signal });
-    if (result.trace.length) stderr.write(`${result.trace.join('\n')}\n`);
+    const result = await runGmHeadless({ host, prompt, settings, resume, sessionId, trace, onTrace: (line) => stderr.write(`${line}\n`), permissionMode, signal: controller.signal });
     stdout.write(`${result.text}\n`);
     return { exitCode: 0, ...result };
   } finally {
