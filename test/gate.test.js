@@ -205,3 +205,15 @@ test('a ticket on a git checkout keys its tree on the uncommitted changes too, s
   rmSync(join(root, 'extra.txt'));
   assert.match((await gate(root, env, check)).stdout, /^CACHED proj-check on [0-9a-f]+\n/);
 });
+
+test('a command given as several words after -- keeps each word one argument; a single word is a shell command as before', async (t) => {
+  const { root, env } = setup(t);
+  const split = await gate(root, env, ['run', 'proj-words', '--tree', 'v1', '--', 'sh', '-c', 'echo one two > words.txt; exit 3']);
+  assert.equal(split.code, 3);
+  assert.equal(readFileSync(join(root, 'words.txt'), 'utf8'), 'one two\n');
+  const spaced = await gate(root, env, ['run', 'proj-spaced', '--tree', 'v1', '--', 'printf', '%s|', 'a b', "it's", '']);
+  assert.equal(spaced.stdout, "a b|it's||PROJ_SPACED_DONE 0\n");
+  const whole = await gate(root, env, ['run', 'proj-whole', '--tree', 'v1', '--', 'echo $((2 + 3)) > sum.txt']);
+  assert.equal(whole.code, 0);
+  assert.equal(readFileSync(join(root, 'sum.txt'), 'utf8'), '5\n');
+});

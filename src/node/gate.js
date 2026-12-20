@@ -12,6 +12,8 @@ const BIN = fileURLToPath(new URL('../../bin/gm.js', import.meta.url));
 
 const partOf = (label) => label.replace(/-/g, '_').toUpperCase();
 const passedKey = (label, tree) => `${label} on ${tree}`;
+const shellWord = (word) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, "'\\''")}'`);
+export const commandOf = (words) => (words.length === 1 ? words[0] : words.map(shellWord).join(' '));
 const projectOf = (root) => basename(resolve(root)).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'root';
 
 const git = (root, args, options = {}) => spawnSync('git', args, { cwd: root, encoding: 'latin1', windowsHide: true, maxBuffer: 1024 * 1024 * 1024, ...options });
@@ -204,7 +206,7 @@ export const runGateCommand = async (argv, { root, home, env = process.env, stdo
     if (verb === 'run') {
       const separator = rest.indexOf('--');
       const head = separator < 0 ? rest : rest.slice(0, separator);
-      const command = separator < 0 ? '' : rest.slice(separator + 1).join(' ');
+      const command = separator < 0 ? '' : commandOf(rest.slice(separator + 1));
       const label = head.find((arg, at) => !arg.startsWith('--') && head[at - 1] !== '--tree');
       const result = await gate.run({ label, command, tree: flagValue(head, '--tree'), force: head.includes('--force'), detach: head.includes('--detach') });
       if (result.result !== undefined) stdout.write(`${result.id}\n`);
