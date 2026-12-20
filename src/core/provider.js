@@ -2,7 +2,8 @@ import { rankModels } from './run-events.js';
 export const EFFORTS = ['default', 'low', 'medium', 'high', 'xhigh'];
 
 const PROTOCOLS = { 'openai-chat-completions': '/chat/completions', 'anthropic-messages': '/messages' };
-const MAX_OUTPUT_TOKENS = 16384;
+export const DEFAULT_MAX_TOKENS = 16384;
+export const maxTokensOf = (provider) => provider.models?.[provider.model]?.maxOutputTokens ?? provider.maxTokens ?? DEFAULT_MAX_TOKENS;
 const DEFAULT_RETRY = Object.freeze({ attempts: 5, baseMs: 500, maxMs: 16000, priorAttempts: 0 });
 const retryOf = (provider) => ({ ...DEFAULT_RETRY, ...(provider.retry ?? {}) });
 const backoffMs = (retry, attempt) => Math.min(retry.maxMs, retry.baseMs * 2 ** (attempt - 1));
@@ -13,7 +14,8 @@ const providerPlace = (provider) => {
 
 const outageError = (provider, attempts, cause) => new Error(`network or provider outage: ${providerPlace(provider)} did not answer after ${attempts} ${attempts === 1 ? 'attempt' : 'attempts'} (${cause.message}); check the network and the provider's status before the key or the model`);
 
-const statusHint = (status, provider) => {
+const statusHint = (status, provider, detail = '') => {
+  if (status === 400 && /max_tokens|max_completion_tokens|max_output_tokens|output tokens/i.test(detail)) return `; the request asked for max_tokens ${maxTokensOf(provider)}: set GM_MAX_TOKENS (settings.maxTokens) to the model's output limit`;
   if (status === 401 || status === 403) return `; the key was not accepted: check the API key for ${new URL(provider.endpoint).host}`;
   if (status === 404) return `; the endpoint or model was not found: check the model id (${provider.model}) and the base URL`;
   return '';
@@ -43,6 +45,7 @@ export const gmSettings = (value = {}) => {
     models: provider?.models ?? source.models ?? {},
     effort: text('effort') || (source.thinking && source.thinking !== 'off' ? String(source.thinking) : 'default'),
     sessionDir: source.sessionDir,
+    ...(source.maxTokens !== undefined && source.maxTokens !== null && source.maxTokens !== '' ? { maxTokens: source.maxTokens } : {}),
     ...(source.retry && typeof source.retry === 'object' ? { retry: source.retry } : {}),
     fallbacks: Array.isArray(source.fallbacks) ? source.fallbacks : text('fallbackModels').split(',').map((item) => item.trim()).filter(Boolean),
   };
@@ -61,7 +64,12 @@ export const resolveProvider = (settings = gmSettings()) => {
     throw new Error('gm: the provider baseUrl must be an absolute URL');
   }
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) throw new Error('gm: the provider baseUrl must use https, or http on localhost');
-  return { name: settings.providerName || url.host, protocol, endpoint: `${base}${PROTOCOLS[protocol]}`, model: settings.model, models: settings.models, fallbacks: settings.fallbacks ?? [], ...(settings.retry ? { retry: settings.retry } : {}) };
+  let maxTokens;
+  if (settings.maxTokens !== undefined) {
+    maxTokens = typeof settings.maxTokens === 'string' && /^\d+$/.test(settings.maxTokens.trim()) ? Number(settings.maxTokens.trim()) : settings.maxTokens;
+    if (!Number.isSafeInteger(maxTokens) || maxTokens < 1) throw new Error(`gm: maxTokens (GM_MAX_TOKENS) must be a whole number of tokens above 0; got ${JSON.stringify(settings.maxTokens)}`);
+  }
+  return { name: settings.providerName || url.host, protocol, endpoint: `${base}${PROTOCOLS[protocol]}`, model: settings.model, models: settings.models, fallbacks: settings.fallbacks ?? [], ...(maxTokens !== undefined ? { maxTokens } : {}), ...(settings.retry ? { retry: settings.retry } : {}) };
 };
 
 export const modelLabel = (provider) => `${provider.name}/${provider.model}`;
@@ -152,7 +160,7 @@ const effortOf = (effort) => (effort && effort !== 'default' ? effort : null);
 
 export const requestBody = ({ provider, system, messages, tools, effort }) => {
   if (provider.protocol === 'anthropic-messages') {
-    const limit = provider.models[provider.model]?.maxOutputTokens ?? MAX_OUTPUT_TOKENS;
+    const limit = maxTokensOf(provider);
     const cached = (block) => ({ ...block, cache_control: { type: 'ephemeral' } });
     const described = toolsOf(tools, provider.protocol);
     return { model: provider.model, max_tokens: limit, system: system ? [cached({ type: 'text', text: system })] : system, messages: anthropicMessages(messages), ...(described.length ? { tools: [...described.slice(0, -1), cached(described.at(-1))] } : {}), stream: true };
@@ -162,7 +170,7 @@ export const requestBody = ({ provider, system, messages, tools, effort }) => {
     model: provider.model,
     messages: chatMessages(system, messages, bareNames(tools, provider.protocol)),
     ...(tools.length ? { tools: toolsOf(tools, provider.protocol), tool_choice: 'auto' } : {}),
-    ...(provider.models[provider.model]?.maxOutputTokens ? { max_tokens: provider.models[provider.model].maxOutputTokens } : {}),
+    max_tokens: maxTokensOf(provider),
     ...(level ? { reasoning_effort: level } : {}),
     stream: true,
     stream_options: { include_usage: true },
@@ -504,7 +512,7 @@ const attemptModel = async ({ provider, apiKey, system, messages, tools, effort,
     if (!response.ok) {
       const detail = redact(await response.text().catch(() => ''), apiKey);
       const message = plainDetail(detail).slice(0, 400);
-      failure = new Error(`${provider.name} answered HTTP ${response.status}${message ? `: ${message}` : ''}${statusHint(response.status, provider)}`);
+      failure = new Error(`${provider.name} answered HTTP ${response.status}${message ? `: ${message}` : ''}${statusHint(response.status, provider, detail)}`);
       failure.status = response.status;
       if (!isRetryableStatus(response.status) && !keyRefused(response.status, detail) && !MALFORMED_CALL.test(message)) throw failure;
       if (keyRefused(response.status, detail)) return { failure, retryable: true };

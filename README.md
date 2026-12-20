@@ -45,6 +45,7 @@ OpenRouter is the default. Any OpenAI-compatible endpoint (`/chat/completions` w
 | `GM_PROVIDER` | the name errors and `gm check` show; defaults to the base URL's host (`openrouter` for OpenRouter) |
 | `GM_PROTOCOL` | `openai-chat-completions` (default) or `anthropic-messages` |
 | `GM_EFFORT` | `low`, `medium`, `high` or `xhigh`, sent as `reasoning_effort`; unset sends none |
+| `GM_MAX_TOKENS` | the most tokens one reply may use, reasoning included, sent as `max_tokens` with either protocol; default 16384. A provider that caps a model lower answers HTTP 400, and the error says to set this |
 
 ```console
 $ cat provider.env

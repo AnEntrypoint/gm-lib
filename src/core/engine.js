@@ -1,8 +1,9 @@
-import { callModel, resolveProvider } from './provider.js';
+import { callModel, maxTokensOf, resolveProvider } from './provider.js';
 import { escapeCarried } from './tool-args.js';
 import { schemaProblems } from './schema.js';
 
 const MAX_MODEL_TURNS = 200;
+const MAX_CUT_CONTINUES = 2;
 const MAX_TOOL_RESULT_CHARS = 200000;
 const ID_PATTERN = /^[A-Za-z0-9._-]{1,255}$/;
 const CHECKPOINT_VERSION = 1;
@@ -96,6 +97,7 @@ export const createGmEngine = (options = {}) => {
     protocol: options.provider?.protocol ?? 'openai-chat-completions',
     models: options.provider?.models ?? {},
     fallbacks: options.provider?.fallbacks ?? [],
+    ...(options.provider?.maxTokens !== undefined ? { maxTokens: options.provider.maxTokens } : {}),
   };
   const provider = resolveProvider(settings);
   if (options.sessionId != null && !ID_PATTERN.test(options.sessionId)) throw new TypeError('sessionId must be 1 to 255 letters, digits, ., _ or -');
@@ -133,6 +135,7 @@ export const createGmEngine = (options = {}) => {
     signal?.addEventListener('abort', () => abort.abort(), { once: true });
     messages.push({ role: 'user', content: text });
     let stopReason = 'end_turn';
+    let cuts = 0;
     try {
       for (let step = 0; ; step++) {
         if (cancelled()) {
@@ -163,8 +166,14 @@ export const createGmEngine = (options = {}) => {
         });
         addUsage(usage, reply.usage);
         messages.push({ role: 'assistant', text: reply.text, toolCalls: reply.toolCalls, ...(reply.reasoning ? { reasoning: reply.reasoning } : {}) });
+        const cut = reply.stopReason === 'max_output_tokens';
         if (reply.toolCalls.length === 0) {
           stopReason = reply.stopReason;
+          if (cut && cuts < MAX_CUT_CONTINUES) {
+            cuts += 1;
+            messages.push({ role: 'user', content: `Your last reply was cut off: ${cutNote()}. Continue from where it stopped, and keep each reply shorter.`, refusal: true });
+            continue;
+          }
           if (turn.steers.length === 0) {
             const notice = typeof options.beforeEnd === 'function' ? await options.beforeEnd() : '';
             if (!notice) break;
@@ -172,7 +181,7 @@ export const createGmEngine = (options = {}) => {
           }
           continue;
         }
-        const results = await executeCalls(reply.toolCalls, { turn, signal: abort.signal, context: turn.context, step: modelSteps });
+        const results = await executeCalls(reply.toolCalls, { turn, signal: abort.signal, context: turn.context, step: modelSteps, cut });
         let extra = '';
         try {
           extra = typeof options.afterTools === 'function' ? await options.afterTools(reply.toolCalls, results) : '';
@@ -195,7 +204,9 @@ export const createGmEngine = (options = {}) => {
     return { stopReason, usage };
   })();
 
-  const executeCalls = async (calls, { turn, signal, context, step }) => {
+  const cutNote = () => `the reply reached the output limit of ${maxTokensOf(provider)} tokens (max_tokens, set by GM_MAX_TOKENS or settings.maxTokens)`;
+
+  const executeCalls = async (calls, { turn, signal, context, step, cut = false }) => {
     const outcomes = new Array(calls.length);
     const runCall = async (call, index) => {
       const tool = resolveTool(call.name);
@@ -207,7 +218,7 @@ export const createGmEngine = (options = {}) => {
         content = `unknown tool: ${call.name}`;
         isError = true;
       } else if (invalid !== undefined) {
-        content = `${call.name} arguments must be valid JSON`;
+        content = cut ? `${call.name} arguments were cut off: ${cutNote()} while writing them, so the call did not run. Send it again in smaller parts, for example a large file as several writes or edits.` : `${call.name} arguments must be valid JSON`;
         isError = true;
       } else if (schemaProblems(tool.inputSchema, call.input ?? {}).length > 0) {
         content = `${call.name} arguments are invalid: ${schemaProblems(tool.inputSchema, call.input ?? {}).map((problem) => `field "${problem.field}" ${problem.reason}`).join('; ')}`;

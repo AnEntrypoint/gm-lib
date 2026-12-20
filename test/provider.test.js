@@ -156,3 +156,47 @@ test('a 200 whose body is not an event stream fails at once and quotes the body,
   await assert.rejects(callModel({ provider, apiKey: 'k-json', system: '', messages: message, tools: [], fetch }), /fake answered HTTP 200 with a body that is not an event stream \(content-type application\/json\): this model does not support streaming/);
   assert.equal(requests, 1);
 });
+
+test('a chat request carries max_tokens: 16384 by default, settings.maxTokens or GM_MAX_TOKENS, and a model\'s own limit first', async () => {
+  const { requestBody, DEFAULT_MAX_TOKENS } = await import('../src/index.js');
+  const { loadNodeSettings } = await import('../src/node/settings.js');
+  const bodyOf = (settings) => requestBody({ provider: resolveProvider(fakeSettings(settings)), system: '', messages: message, tools: [], effort: 'default' });
+  assert.equal(DEFAULT_MAX_TOKENS, 16384);
+  assert.equal(bodyOf({}).max_tokens, 16384);
+  assert.equal(bodyOf({ protocol: 'anthropic-messages' }).max_tokens, 16384);
+  assert.equal(bodyOf({ maxTokens: 4000 }).max_tokens, 4000);
+  assert.equal(bodyOf({ maxTokens: 4000, protocol: 'anthropic-messages' }).max_tokens, 4000);
+  assert.equal(bodyOf({ maxTokens: 4000, models: { 'fake/model': { maxOutputTokens: 900 } } }).max_tokens, 900);
+  const fromEnv = loadNodeSettings({ env: { GM_BASE_URL: 'https://fake.invalid/v1', GM_MODEL: 'fake/model', GM_MAX_TOKENS: '2048' } });
+  assert.equal(requestBody({ provider: resolveProvider(fromEnv), system: '', messages: message, tools: [], effort: 'default' }).max_tokens, 2048);
+  assert.throws(() => resolveProvider(fakeSettings({ maxTokens: 'lots' })), /GM_MAX_TOKENS\) must be a whole number of tokens above 0; got "lots"/);
+  assert.throws(() => resolveProvider(fakeSettings({ maxTokens: 0 })), /must be a whole number/);
+  const engine = createGmEngine({ model: 'fake/model', provider: { name: 'fake', baseUrl: 'https://fake.invalid/v1', maxTokens: 777 }, apiKey: 'k', tools: [], fetch: scriptedProvider([{ text: 'ok' }]).fetch });
+  const spy = scriptedProvider([{ text: 'ok' }]);
+  const spied = createGmEngine({ model: 'fake/model', provider: { name: 'fake', baseUrl: 'https://fake.invalid/v1', maxTokens: 777 }, apiKey: 'k', tools: [], fetch: spy.fetch });
+  await spied.prompt('go').result;
+  assert.equal(spy.requests[0].body.max_tokens, 777);
+  engine.close?.();
+});
+
+test('a 400 that names max_tokens says how to lower it', async () => {
+  const provider = scriptedProvider([{ status: 400, error: '{"error":{"message":"max_tokens must be at most 8192"}}' }]);
+  await assert.rejects(callModel({ provider: resolveProvider(fakeSettings()), apiKey: 'test-secret', system: '', messages: message, tools: [], fetch: provider.fetch, retry: { attempts: 1 } }), /max_tokens 16384: set GM_MAX_TOKENS/);
+});
+
+test('a reply cut at max_tokens is continued, and a tool call cut mid-arguments is named as cut', async () => {
+  const provider = scriptedProvider([
+    { text: 'half an ans', finish: 'length' },
+    { tools: [{ name: 'echo', rawArgs: '{"word":"unfinis' }], finish: 'length' },
+    { text: 'whole answer' },
+  ]);
+  const engine = createGmEngine({ model: 'fake/model', provider: { name: 'fake', baseUrl: 'https://fake.invalid/v1', maxTokens: 50 }, apiKey: 'k', tools: [echo], fetch: provider.fetch });
+  const turn = engine.prompt('go');
+  const ends = [];
+  for await (const event of turn) if (event.type === 'tool_end') ends.push(event.content);
+  await turn.result;
+  assert.equal(provider.requests.length, 3);
+  const second = provider.requests[1].body.messages.at(-1);
+  assert.match(second.content, /^Your last reply was cut off: the reply reached the output limit of 50 tokens \(max_tokens/);
+  assert.match(ends[0], /^echo arguments were cut off: the reply reached the output limit of 50 tokens/);
+});

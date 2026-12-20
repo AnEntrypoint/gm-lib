@@ -29,6 +29,7 @@ export const loadNodeSettings = ({ env = process.env, envFile = env.GM_ENV_FILE,
     provider: pick('GM_PROVIDER') ?? (baseUrl.replace(/\/+$/, '') === OPENROUTER_BASE_URL ? 'openrouter' : ''),
     protocol: pick('GM_PROTOCOL') ?? 'openai-chat-completions',
     effort: pick('GM_EFFORT') ?? '',
+    maxTokens: pick('GM_MAX_TOKENS'),
     fallbackModels: pick('GM_FALLBACK_MODELS') ?? '',
   });
 };
