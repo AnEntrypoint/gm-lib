@@ -11,17 +11,17 @@ const HOST_VERBS = [
   { name: 'fs_exists', description: 'Report whether a path exists.', properties: { path: { type: 'string' } }, required: ['path'] },
   { name: 'fs_stat', description: 'Report type, size, mode and mtimeMs of a path.', properties: { path: { type: 'string' }, follow: { type: 'boolean' } }, required: ['path'] },
   { name: 'fs_read', description: 'Read a whole file: { ok: true, base64 } by default, or { ok: true, text } with encoding utf8.', properties: { path: { type: 'string' }, encoding: { type: 'string', enum: ['base64', 'utf8'] } }, required: ['path'] },
-  { name: 'fs_write', description: 'Write a file from base64 bytes or from text, replacing it or appending.', properties: { path: { type: 'string' }, base64: { type: 'string' }, text: { type: 'string' }, append: { type: 'boolean' } }, required: ['path'] },
+  { name: 'fs_write', description: 'Write a file from exactly one of text (UTF-8) or base64 (bytes), replacing it unless append is true. Resolves to { ok: true, path, bytes }, path as given.', properties: { path: { type: 'string' }, text: { type: 'string', description: 'The content as UTF-8 text. Give text or base64, not both.' }, base64: { type: 'string', description: 'The content as base64 bytes. Give text or base64, not both.' }, append: { type: 'boolean', description: 'Add to the end of the file instead of replacing it.' } }, required: ['path'] },
   { name: 'fs_readdir', description: 'List the entries of a directory.', properties: { path: { type: 'string' } }, required: ['path'] },
-  { name: 'fs_mkdir', description: 'Create a directory.', properties: { path: { type: 'string' }, recursive: { type: 'boolean' } }, required: ['path'] },
-  { name: 'fs_remove', description: 'Remove a file or directory.', properties: { path: { type: 'string' }, recursive: { type: 'boolean' }, force: { type: 'boolean' } }, required: ['path'] },
+  { name: 'fs_mkdir', description: 'Create a directory.', properties: { path: { type: 'string' }, recursive: { type: 'boolean', description: 'Also create missing parent directories, and succeed when the directory exists.' } }, required: ['path'] },
+  { name: 'fs_remove', description: 'Remove a file or directory.', properties: { path: { type: 'string' }, recursive: { type: 'boolean', description: 'Remove a directory with everything in it.' }, force: { type: 'boolean', description: 'Succeed when the path does not exist.' } }, required: ['path'] },
   { name: 'fs_rename', description: 'Rename a path.', properties: { from: { type: 'string' }, to: { type: 'string' } }, required: ['from', 'to'] },
-  { name: 'fs_copy', description: 'Copy a file, or a tree when recursive.', properties: { from: { type: 'string' }, to: { type: 'string' }, recursive: { type: 'boolean' } }, required: ['from', 'to'] },
+  { name: 'fs_copy', description: 'Copy a file, or a tree when recursive.', properties: { from: { type: 'string' }, to: { type: 'string' }, recursive: { type: 'boolean', description: 'Copy a directory and everything in it.' } }, required: ['from', 'to'] },
   { name: 'row_add', description: 'Open a row of this run. A run cannot finish while a row is open.', properties: { text: { type: 'string' } }, required: ['text'] },
   { name: 'row_done', description: 'Close a row of this run by its id.', properties: { id: { type: 'string' } }, required: ['id'] },
   { name: 'rows', description: 'List the rows of this run with their state.', properties: {}, required: [] },
   { name: 'quarantine', description: 'Record in the run log a field or item that could not be proven, so the other items of a batch can complete.', properties: { field: { type: 'string' }, reason: { type: 'string' } }, required: ['reason'] },
-  { name: 'tdd_begin', description: 'Create the test area of this run, the folder .gm-ephemeral-<run>/ in the project root, which is gitignored.', properties: {}, required: [] },
+  { name: 'tdd_begin', description: 'Create the test area of this run, the folder .gm-ephemeral-<run>/ in the project root, and add .gm-ephemeral-*/ to the project .gitignore (creating it when absent; gitignoreUpdated says whether it changed). The area holds .manifest.json, which lists the kept names; the test-area verbs maintain it.', properties: {}, required: [] },
   { name: 'tdd_add', description: 'Write a file into the test area of this run. name is 1 to 128 letters, digits, ., _ or -, with no directory; only names ending in .test.js, .test.mjs or .test.cjs are run. The area is one directory below the project root, as test/ is, so a test imports project code as ../<path> and a kept test that passed in the last tdd_run moves into test/ unchanged when the turn finishes. The area is a hidden folder, so a bare node --test in the project does not run its files. keep true marks the file to survive tdd_clean. Files in the area never need the changed-file check before finish.', properties: { name: { type: 'string' }, body: { type: 'string' }, keep: { type: 'boolean' } }, required: ['name', 'body'] },
   { name: 'tdd_run', description: 'Run the test files of the test area with node --test and report each test as pass or fail; passing lists the files whose every test passed, and each failing file is listed under failures with its exit code and the tail of its output.', properties: {}, required: [] },
   { name: 'tdd_clean', description: 'Delete every asset of the test area that is not marked keep.', properties: {}, required: [] },
@@ -108,7 +108,7 @@ const hostVerbImpl = (host, runOf = () => null) => {
     fs_write: withFields(['path'], async ({ path, base64, text, ...rest }) => {
       if ((typeof base64 === 'string') === (typeof text === 'string')) return { ok: false, code: 'EINVAL', error: 'fs_write takes one of the string fields "base64" or "text"' };
       const written = await op({ op: 'write', path, ...(typeof text === 'string' ? { content: text } : { base64 }), ...flags(rest, ['append']) });
-      return reply({ path: written?.path ?? path, bytes: written?.bytes });
+      return reply({ path, bytes: written?.bytes });
     }),
     fs_readdir: withFields(['path'], async ({ path }) => {
       const listing = await op({ op: 'list', path });

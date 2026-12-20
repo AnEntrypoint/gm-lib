@@ -373,6 +373,9 @@ test('every host verb resolves to an object with ok: true on success, so a void 
   const { root } = workspace(t);
   const host = createNodeHost({ root });
   const tool = createRunCodeTool(host, () => []);
+  const schemas = JSON.parse(await tool.execute({ body: "return Object.fromEntries(await Promise.all(['fs_write', 'fs_mkdir', 'fs_remove', 'fs_copy'].map(async (name) => [name, (await verbs({ name })).input_schema])));" }, {}));
+  assert.deepEqual(Object.keys(schemas), ['fs_write', 'fs_mkdir', 'fs_remove', 'fs_copy']);
+  for (const [name, schema] of Object.entries(schemas)) for (const [field, spec] of Object.entries(schema.properties)) if (field !== 'path' && field !== 'from' && field !== 'to') assert.ok(spec.description, `${name}.${field} has a description`);
   const value = JSON.parse(await tool.execute({ body: [
     "const made = await fs_mkdir({ path: 'build/out', recursive: true });",
     "const wrote = await fs_write({ path: 'build/out/r.txt', text: 'hello' });",
@@ -390,7 +393,7 @@ test('every host verb resolves to an object with ok: true on success, so a void 
   ].join('\n') }, {}));
   assert.equal(value.ok, true);
   assert.deepEqual(value.made, { ok: true, path: 'build/out' });
-  assert.equal(value.wrote.bytes, 5);
+  assert.deepEqual(value.wrote, { ok: true, path: 'build/out/r.txt', bytes: 5 });
   assert.equal(value.both.code, 'EINVAL');
   assert.deepEqual(value.exists, { ok: true, exists: true });
   assert.deepEqual(value.listed, { ok: true, entries: [{ name: 'r.txt', type: 'file' }] });
