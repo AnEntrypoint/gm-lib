@@ -56,6 +56,9 @@ test('a peer keeps its conversation across turns, and a lost saved session is re
   assert.equal(second.stdout, 'second answer\n');
   assert.deepEqual(server.requests[1].body.messages.filter((message) => message.role === 'user').map((message) => message.content.split('\n')[0]), ['first prompt', 'second prompt']);
   assert.deepEqual(server.requests[0].body.tools.map((tool) => tool.function.name), ['run_code']);
+  const journal = (await sa(['journal', 'alpha'], env, fx.ws)).stdout.trim().split('\n').map((line) => JSON.parse(line));
+  assert.deepEqual(journal.map((entry) => entry.kind), ['start', 'instruct', 'turn', 'resume', 'instruct', 'turn']);
+  assert.deepEqual(journal.filter((entry) => entry.kind === 'instruct').map((entry) => entry.prompt), ['first prompt', 'second prompt']);
   const registry = JSON.parse(readFileSync(join(fx.home, '.gm', 'superagent', 'peers.json'), 'utf8'));
   rmSync(join(nodeSessionDir(fx.project, fx.home), `${registry.alpha.session}.json`));
   const lost = await sa(['instruct', 'alpha', 'third', 'prompt'], env, fx.ws);
