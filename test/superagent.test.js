@@ -228,3 +228,21 @@ test('instructs that race from separate processes run one turn; the others are r
   assert.deepEqual(codes, [0, 3, 3]);
   assert.equal(hits, 1);
 });
+
+test('house keeps a day-old ticket that is still running and its result, and prunes one whose process is gone', async (t) => {
+  const fx = fixture(t);
+  const gate = join(fx.home, '.gm', 'gate');
+  mkdirSync(join(gate, 'tickets'), { recursive: true });
+  mkdirSync(join(gate, 'results'), { recursive: true });
+  const aged = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+  for (const [id, pid] of [['proj-live-1', process.pid], ['proj-dead-1', 2147483646]]) {
+    writeFileSync(join(gate, 'tickets', `${id}.json`), JSON.stringify({ id, status: 'running', pid }));
+    writeFileSync(join(gate, 'results', `${id}.log`), 'output');
+    utimesSync(join(gate, 'tickets', `${id}.json`), aged, aged);
+    utimesSync(join(gate, 'results', `${id}.log`), aged, aged);
+  }
+  const house = JSON.parse((await sa(['house'], fx.env, fx.ws)).stdout);
+  assert.deepEqual(house.removed.sort(), ['gate result proj-dead-1.log', 'gate ticket proj-dead-1.json']);
+  assert.equal(existsSync(join(gate, 'tickets', 'proj-live-1.json')), true);
+  assert.equal(existsSync(join(gate, 'results', 'proj-live-1.log')), true);
+});

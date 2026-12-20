@@ -175,10 +175,14 @@ export const createSuperagent = ({ root, home, env = process.env, projectsRoot =
         const lock = readJson(join(dir, 'busy', file), null);
         if (lock !== null && !alive(lock.pid)) drop(join(dir, 'busy', file), `stale busy lock ${file}`);
       }
+      const running = (file) => {
+        const ticket = readJson(join(home, '.gm', 'gate', 'tickets', `${file.replace(/\.(json|log)$/, '')}.json`), null);
+        return ticket?.status === 'running' && alive(ticket.pid);
+      };
       for (const sub of ['results', 'tickets']) {
         const folder = join(home, '.gm', 'gate', sub);
         for (const file of namesIn(folder, () => true)) {
-          if (Date.now() - statSync(join(folder, file)).mtimeMs > DAY_MS) drop(join(folder, file), `gate ${sub === 'results' ? 'result' : 'ticket'} ${file}`);
+          if (Date.now() - statSync(join(folder, file)).mtimeMs > DAY_MS && !running(file)) drop(join(folder, file), `gate ${sub === 'results' ? 'result' : 'ticket'} ${file}`);
         }
       }
       return { dryRun, removed };
