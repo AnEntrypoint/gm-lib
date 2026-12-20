@@ -33,6 +33,7 @@ Buildless to iterate, built to distribute: source runs as written under plain `n
 - `auto` lists `/models` and `/key`: a key with no credit gets free models only. `scripts/witness-live.mjs` uses it.
 - The tests drive everything through `gm-lib/testing` (`src/testing/fake-provider.js`), a scripted SSE provider usable as `host.fetch` or as a local HTTP server; consumers import it from there, so it never depends on them.
 - `createFsOps` reads at most `maxBytes + 1` bytes of a file (10 MiB by default) through `openSync`/`readSync` when the given fs has them, so `read_file` on a multi-GiB log returns a capped view instead of loading or failing on the whole file; an fs without them falls back to `readFileSync`.
+- `createFsOps` refuses a path that is not a regular file or a directory (a named pipe, socket or device) with `ENOTREG` on `read`, `readBase64`, `write` and `copy`, and `walk` leaves such entries out, so `grep_files` over a folder that holds a FIFO no longer blocks the process forever on the synchronous open (`test/file-tools.test.js`). It decides by `stat().isFile()` when the given fs has it.
 - File reads are de-duplicated per session: a second `read_file` of an unchanged file returns a short "unchanged" note, so tests that read twice must read different files.
 
 ## Reply shapes

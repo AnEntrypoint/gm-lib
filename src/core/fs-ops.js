@@ -21,6 +21,12 @@ const toBase64 = (bytes) => {
 
 const fromBase64 = (value) => Uint8Array.from(atob(String(value ?? '')), (char) => char.charCodeAt(0));
 
+const special = (info) => !info.isDirectory() && info.isFile?.() === false;
+
+const notRegular = (target) => new Error(`ENOTREG: ${target} is not a regular file (a pipe, socket or device)`);
+
+const specialEntry = (entry) => Boolean(entry.isFIFO?.() || entry.isSocket?.() || entry.isCharacterDevice?.() || entry.isBlockDevice?.());
+
 const kindOf = (info) => (info.isDirectory() ? 'directory' : info.isSymbolicLink?.() ? 'symlink' : info.isFile?.() === false ? 'other' : 'file');
 
 export const createFsOps = (fs, { root = WORKSPACE, path: pathApi = posix } = {}) => {
@@ -59,6 +65,7 @@ export const createFsOps = (fs, { root = WORKSPACE, path: pathApi = posix } = {}
     const info = statSync(target, { throwIfNoEntry: false });
     if (!info) throw missing(target);
     if (info.isDirectory()) throw new Error(`EISDIR: ${target} is a directory`);
+    if (special(info)) throw notRegular(target);
     if (info.size > MAX_FILE_BYTES && maxBytes > SNAPSHOT_BYTES) throw new Error(`E2BIG: ${target} is ${info.size} bytes, larger than the 16 MiB limit`);
     const bytes = headOf(target, maxBytes + 1);
     const capped = bytes.length > maxBytes;
@@ -104,7 +111,7 @@ export const createFsOps = (fs, { root = WORKSPACE, path: pathApi = posix } = {}
       entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
       for (const entry of entries) {
         if (capReached) return;
-        if (skipped.has(entry.name)) continue;
+        if (skipped.has(entry.name) || specialEntry(entry)) continue;
         const full = pathApi.join(dir, entry.name);
         const rel = pathApi.relative(ignoreRoot, full);
         const isDir = entry.isDirectory();
@@ -136,6 +143,7 @@ export const createFsOps = (fs, { root = WORKSPACE, path: pathApi = posix } = {}
       for (const name of readdirSync(from)) copyTree(pathApi.join(from, name), pathApi.join(to, name), true);
       return;
     }
+    if (special(info)) throw notRegular(from);
     mkdirSync(pathApi.dirname(to), { recursive: true });
     writeFileSync(to, bytesOf(from));
   };
@@ -157,6 +165,7 @@ export const createFsOps = (fs, { root = WORKSPACE, path: pathApi = posix } = {}
       const info = statSync(target, { throwIfNoEntry: false });
       if (!info) throw missing(target);
       if (info.isDirectory()) throw new Error(`EISDIR: ${target} is a directory`);
+      if (special(info)) throw notRegular(target);
       return { path: target, base64: toBase64(bytesOf(target)) };
     }
     if (op === 'write') {
@@ -164,6 +173,7 @@ export const createFsOps = (fs, { root = WORKSPACE, path: pathApi = posix } = {}
       const info = statSync(target, { throwIfNoEntry: false });
       const created = !info;
       if (info?.isDirectory()) throw new Error(`EISDIR: ${target} is a directory`);
+      if (info && special(info)) throw notRegular(target);
       const incoming = base64 === undefined ? encoder.encode(String(content ?? '')) : fromBase64(base64);
       const previous = created ? new Uint8Array(0) : bytesOf(target);
       const unchanged = !created && append !== true && previous.length === incoming.length && previous.every((byte, at) => byte === incoming[at]);

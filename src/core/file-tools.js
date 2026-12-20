@@ -64,7 +64,7 @@ const hashText = (text) => {
 const errorKind = (error) => {
   const message = String(error?.message ?? error);
   if (/^ENOENT|no such file/i.test(message)) return 'FileNotFound';
-  if (/^EISDIR/.test(message)) return 'IsDir';
+  if (/^EISDIR|^ENOTREG/.test(message)) return 'IsDir';
   if (/^EACCES|^EPERM/.test(message)) return 'AccessDenied';
   if (/^E2BIG/.test(message)) return 'FileTooBig';
   return 'Unexpected';
