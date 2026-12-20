@@ -9,7 +9,7 @@ import { PEER_NAME } from '../core/superagent-tools.js';
 import { validateSessionId } from '../core/session.js';
 import { createGate } from './gate.js';
 import { nodeSessionDir } from './host.js';
-import { alive, countFlag, readJson, sleep, writeJsonAtomic as writeJson } from './state.js';
+import { alive, countFlag, readJson, sleep, withLock, writeJsonAtomic as writeJson } from './state.js';
 
 const BIN = fileURLToPath(new URL('../../bin/gm.js', import.meta.url));
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -59,40 +59,44 @@ export const createSuperagent = ({ root, home, env = process.env, projectsRoot =
     return { name, session: peer.session };
   };
 
-  const instruct = (name, prompt) => {
+  const instruct = async (name, prompt) => {
     const peer = peerOf(name);
     if (typeof prompt !== 'string' || prompt.trim() === '') throw failure('a prompt is required', 'NO_PROMPT', 2);
-    if (busyOf(name) !== null) throw failure(`peer ${name} is busy; send at its turn end`, 'BUSY', 3);
-    const first = !sessionSaved(peer) && turnsOf(name).length === 0;
-    if (!first) resume(name);
-    const sessionArgs = first ? ['--session', peer.session] : ['-r', peer.session];
-    return new Promise((done) => {
+    mkdirSync(join(dir, 'busy'), { recursive: true });
+    const turn = await withLock(lockOf(name), () => {
+      if (busyOf(name) !== null) throw failure(`peer ${name} is busy; send at its turn end`, 'BUSY', 3);
+      const first = !sessionSaved(peer) && turnsOf(name).length === 0;
+      if (!first) resume(name);
+      const sessionArgs = first ? ['--session', peer.session] : ['-r', peer.session];
       const child = spawn(process.execPath, [BIN, '--cwd', peer.dir, '--scope', 'full', ...sessionArgs, '-p', prompt], { cwd: peer.dir, env, detached: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       writeJson(lockOf(name), { pid: child.pid, startedAt: new Date().toISOString() });
-      let text = '';
-      let errors = '';
-      const out = new TextDecoder();
-      const err = new TextDecoder();
-      child.stdout.on('data', (chunk) => {
-        text += out.decode(chunk, { stream: true });
-      });
-      child.stderr.on('data', (chunk) => {
-        errors += err.decode(chunk, { stream: true });
-      });
-      let settled = false;
-      const settle = (exitCode, extra = '') => {
-        if (settled) return;
-        settled = true;
-        text += out.decode();
-        errors += err.decode();
-        rmSync(lockOf(name), { force: true });
-        const reply = { name, exitCode, text: text.trim(), stderr: `${errors}${extra}`.trim().slice(-2000) };
-        record(name, { kind: 'turn', ...reply });
-        done(reply);
-      };
-      child.on('error', (error) => settle(127, String(error.message)));
-      child.on('close', (code, signal) => settle(code ?? (signal ? 143 : 1)));
+      return { done: new Promise((done) => {
+        let text = '';
+        let errors = '';
+        const out = new TextDecoder();
+        const err = new TextDecoder();
+        child.stdout.on('data', (chunk) => {
+          text += out.decode(chunk, { stream: true });
+        });
+        child.stderr.on('data', (chunk) => {
+          errors += err.decode(chunk, { stream: true });
+        });
+        let settled = false;
+        const settle = (exitCode, extra = '') => {
+          if (settled) return;
+          settled = true;
+          text += out.decode();
+          errors += err.decode();
+          rmSync(lockOf(name), { force: true });
+          const reply = { name, exitCode, text: text.trim(), stderr: `${errors}${extra}`.trim().slice(-2000) };
+          record(name, { kind: 'turn', ...reply });
+          done(reply);
+        };
+        child.on('error', (error) => settle(127, String(error.message)));
+        child.on('close', (code, signal) => settle(code ?? (signal ? 143 : 1)));
+      }) };
     });
+    return turn.done;
   };
 
   const statusOf = (peer) => {
@@ -167,7 +171,7 @@ export const createSuperagent = ({ root, home, env = process.env, projectsRoot =
         removed.push(label);
         if (!dryRun) rmSync(path, { recursive: true, force: true });
       };
-      for (const file of namesIn(join(dir, 'busy'), () => true)) {
+      for (const file of namesIn(join(dir, 'busy'), (entry) => entry.endsWith('.json'))) {
         const lock = readJson(join(dir, 'busy', file), null);
         if (lock !== null && !alive(lock.pid)) drop(join(dir, 'busy', file), `stale busy lock ${file}`);
       }

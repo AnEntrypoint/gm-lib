@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { createServer } from 'node:http';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
@@ -10,7 +11,7 @@ import { createGmSession } from '../src/index.js';
 import { createNodeHost, nodeSessionDir } from '../src/node/index.js';
 import { createSuperagent, createSuperagentTools } from '../src/node/superagent.js';
 import { PEER_NAME, SUPERAGENT_TOOLS, createSuperagentTools as portableTools } from '../src/index.js';
-import { fakeSettings, scriptedProvider, startProviderServer } from '../src/testing/fake-provider.js';
+import { fakeSettings, scriptedProvider, sseFor, startProviderServer } from '../src/testing/fake-provider.js';
 
 const run = promisify(execFile);
 const BIN = fileURLToPath(new URL('../bin/gm.js', import.meta.url));
@@ -207,4 +208,23 @@ test('watch and journal refuse a timeout or count that is not a whole number, an
   assert.equal((await sa(['journal', 'alpha', 'all'], fx.env, fx.ws)).code, 2);
   assert.equal((await sa(['journal', 'alpha', '0'], fx.env, fx.ws)).stdout, '');
   assert.match((await sa(['journal', 'alpha', '1'], fx.env, fx.ws)).stdout, /"kind":"start"/);
+});
+
+test('instructs that race from separate processes run one turn; the others are refused as busy', async (t) => {
+  const fx = fixture(t);
+  let hits = 0;
+  const server = createServer(async (request, response) => {
+    for await (const part of request) void part;
+    hits += 1;
+    await new Promise((done) => setTimeout(done, 800));
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    response.end(sseFor({ text: 'one turn' }, 0));
+  });
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  t.after(() => server.close());
+  const env = { ...fx.env, GM_BASE_URL: `http://127.0.0.1:${server.address().port}/v1` };
+  assert.equal((await sa(['start', 'alpha', fx.project], env, fx.ws)).code, 0);
+  const codes = (await Promise.all([1, 2, 3].map((index) => sa(['instruct', 'alpha', `prompt ${index}`], env, fx.ws)))).map((result) => result.code).sort();
+  assert.deepEqual(codes, [0, 3, 3]);
+  assert.equal(hits, 1);
 });
