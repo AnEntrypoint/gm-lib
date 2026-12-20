@@ -3,7 +3,7 @@ import { failure } from './tool-args.js';
 
 const UNAVAILABLE = (tool) => `${tool} is not available on this host`;
 
-export const BASH_DESCRIPTION = 'Run a shell command in the workspace. Each call starts a fresh shell in the workspace directory (or cwd when given), so cd and exported variables do not carry over between calls; chain dependent steps with && in one command. Every call runs in the foreground and returns when the command ends. `timeout` is optional and in SECONDS; with no timeout a command runs until it finishes, and a command killed at its timeout is reported as TimeoutExpired. Do not start a server or watcher that never exits; start it detached with its output sent to a log file, and stop it by PID when done. To list, find, or read files, use glob_files, grep_files, and read_file, not ls, find, grep, or cat.';
+export const BASH_DESCRIPTION = 'Run a shell command in the workspace. Each call starts a fresh shell in the workspace directory (or cwd when given), so cd and exported variables do not carry over between calls; chain dependent steps with && in one command. Every call runs in the foreground and returns when the command ends. `timeout` is optional and in SECONDS; with no timeout a command runs until it finishes, and a command killed at its timeout is reported as TimeoutExpired. The result is JSON with state (completed for exit 0, failed for a nonzero exit, stopped at a timeout), exit_code, duration_ms and output_delta; a nonzero exit or a timeout comes back as a tool error with that JSON. Do not start a server or watcher that never exits; start it detached with its output sent to a log file, and stop it by PID when done. To list, find, or read files, use glob_files, grep_files, and read_file, not ls, find, grep, or cat.';
 
 export const BASH_FIELDS = ['command', 'cwd', 'timeout', 'description', 'run_in_background', 'disable_timeout', 'name'];
 
@@ -73,7 +73,7 @@ const decodeBash = (input, backgroundRefusal) => {
   if (typeof input.timeout === 'number') {
     if (input.timeout < 1) failure('Bash timeout must be a positive number of seconds.');
   }
-  if (typeof input.name === 'string') failure('Bash name applies only when run_in_background is true.');
+  if (typeof input.name === 'string') failure('Bash name is not available on this host: it names a background command, and every command runs in the foreground.');
   return input;
 };
 
@@ -87,9 +87,6 @@ export const createBashTool = (host) => ({
       cwd: { type: 'string', description: 'Working directory. Defaults to the workspace.' },
       timeout: { type: 'integer', description: 'Optional. Seconds (not milliseconds) before the command is killed; without it the command runs until it ends.' },
       description: { type: 'string', description: 'Short description of the command.' },
-      run_in_background: { type: 'boolean', description: 'Not available; every command runs in the foreground.' },
-      disable_timeout: { type: 'boolean', description: 'Not available.' },
-      name: { type: 'string', description: 'Not available.' },
     },
     required: ['command'],
     additionalProperties: false,
@@ -127,7 +124,7 @@ export const createBashTool = (host) => ({
       const output = typeof result?.output === 'string' ? result.output : '';
       const exitCode = Number.isInteger(result?.exitCode) ? result.exitCode : 0;
       record(exitCode === 0 ? 'ok' : 'nonzero', exitCode);
-      const body = boundedEnvelope({ state: 'completed', exit_code: exitCode, duration_ms: duration, retry_guidance: retryGuidance(exitCode, output) }, output);
+      const body = boundedEnvelope({ state: exitCode === 0 ? 'completed' : 'failed', exit_code: exitCode, duration_ms: duration, retry_guidance: retryGuidance(exitCode, output) }, output);
       if (exitCode !== 0) failure(body);
       return body;
     } catch (error) {

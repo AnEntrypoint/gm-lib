@@ -291,7 +291,7 @@ test('the run_code description states how tool and host verbs resolve and fail, 
   const { root } = workspace(t);
   const host = createNodeHost({ root });
   const failing = defineTool('Bash', 'run', { command: { type: 'string' } }, ['command'], async () => {
-    throw new Error('{"state":"completed","exit_code":2,"output_delta":"no such file\\n"}');
+    throw new Error('{"state":"failed","exit_code":2,"output_delta":"no such file\\n"}');
   });
   const plain = createRunCodeTool(host, () => [failing]);
   assert.match(plain.description, /kind tool resolves to its result text/);
@@ -308,10 +308,19 @@ test('the run_code description states how tool and host verbs resolve and fail, 
   assert.match(withMcp.description, /MCP tools are verbs named mcp__<server>__<tool>\. Verbs: Bash, mcp__docs__search,/);
 });
 
-test('the Node environment prompt overrides the base prompt\'s background-task and WaitFor guidance, which its Bash tool cannot follow', async (t) => {
+test('the Node environment prompt overrides the base prompt\'s background-task and WaitFor guidance; Bash offers only the fields it supports and a nonzero exit reads failed', async (t) => {
   const { root } = workspace(t);
   const host = createNodeHost({ root });
-  assert.match(createBashTool(host).inputSchema.properties.run_in_background.description, /Not available/);
+  const bash = createBashTool(host);
+  assert.deepEqual(Object.keys(bash.inputSchema.properties), ['command', 'cwd', 'timeout', 'description']);
+  await assert.rejects(bash.execute({ command: 'true', run_in_background: true }), /run_in_background is not available on this host/);
+  await assert.rejects(bash.execute({ command: 'exit 3' }), (error) => {
+    const reply = JSON.parse(error.message);
+    assert.equal(reply.state, 'failed');
+    assert.equal(reply.exit_code, 3);
+    return true;
+  });
+  assert.equal(JSON.parse(await bash.execute({ command: 'true' })).state, 'completed');
   assert.match(host.environmentPrompt, /background tasks and WaitFor does not apply here: the Bash tool has no run_in_background, WaitFor, TaskOutput or TaskStop/);
   assert.match(host.environmentPrompt, /in the foreground with a `timeout` in seconds/);
 });
