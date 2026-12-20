@@ -85,7 +85,7 @@ test('a kept test that imports project code root-relative from the test area sti
   assert.equal((await host.bash(`env -u NODE_TEST_CONTEXT node --test '${moved.replaceAll('\\', '/')}'`)).exitCode, 0);
   const runDir = join(host.sessionDir, 'runs');
   const settle = readdirSync(runDir).flatMap((file) => readFileSync(join(runDir, file), 'utf8').trim().split('\n').map((line) => JSON.parse(line))).find((event) => event.kind === 'settle');
-  assert.deepEqual(settle.rewritten, [moved]);
+  assert.deepEqual(settle.rewritten.map((path) => path.replaceAll('\\', '/')), [moved.replaceAll('\\', '/')]);
 });
 
 test('finish stops a process a run spawned that is still alive, by its pid', { skip: process.platform === 'win32' && 'POSIX process groups and $! pids' }, async (t) => {
