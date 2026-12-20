@@ -48,7 +48,8 @@ export const nodeEnvironmentPrompt = (root) => [
   '',
   `- You run in a terminal on the user's computer through gm, a Node CLI. The workspace is \`${root}\`, a real directory: the file tools and the Bash tool both act on the real filesystem, and relative paths resolve against the workspace.`,
   '- The Bash tool starts a fresh bash process for each call in the workspace (or in cwd when given); cd and exported variables do not carry over, so chain dependent steps with && in one command.',
-  '- A long-running process (a server, a watcher) must be started detached with its output sent to a log file, and stopped by its PID before you finish; never leave one running unless the user asks.',
+  '- The guidance above about background tasks and WaitFor does not apply here: the Bash tool has no run_in_background, WaitFor, TaskOutput or TaskStop. Run a build or test suite in the foreground with a `timeout` in seconds sized to it, and read its exit code and output from the result.',
+  '- A long-running process (a server, a watcher) must be started detached with its output sent to a log file, for example `node server.js > server.log 2>&1 & echo $!`, and stopped by its PID before you finish; never leave one running unless the user asks.',
   '- run_code bodies run in this Node process: require resolves packages from the workspace, and format esm allows import statements.',
 ].join('\n');
 

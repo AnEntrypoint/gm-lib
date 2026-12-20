@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createGmEngine, createGmSession, createRunCodeTool, defineTool } from '../src/index.js';
+import { createBashTool, createGmEngine, createGmSession, createRunCodeTool, defineTool } from '../src/index.js';
 import { createNodeHost } from '../src/node/index.js';
 import { fakeSettings, scriptedProvider, toolMessages } from '../src/testing/fake-provider.js';
 
@@ -302,4 +302,12 @@ test('the run_code description states how tool and host verbs resolve and fail, 
   assert.deepEqual(result, { reason: 2, missing: false, kinds: ['tool', 'host'] });
   const withMcp = createRunCodeTool(host, () => [failing, defineTool('mcp__docs__search', 'search', {}, [], async () => 'hit')]);
   assert.match(withMcp.description, /MCP tools are verbs named mcp__<server>__<tool>\. Verbs: Bash, mcp__docs__search,/);
+});
+
+test('the Node environment prompt overrides the base prompt\'s background-task and WaitFor guidance, which its Bash tool cannot follow', async (t) => {
+  const { root } = workspace(t);
+  const host = createNodeHost({ root });
+  assert.match(createBashTool(host).inputSchema.properties.run_in_background.description, /Not available/);
+  assert.match(host.environmentPrompt, /background tasks and WaitFor does not apply here: the Bash tool has no run_in_background, WaitFor, TaskOutput or TaskStop/);
+  assert.match(host.environmentPrompt, /in the foreground with a `timeout` in seconds/);
 });
