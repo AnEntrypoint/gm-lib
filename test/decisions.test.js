@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createGmSession, createRun, systemPromptFor } from '../src/index.js';
@@ -68,6 +68,24 @@ test('finish moves a kept passing test into test/, and removes a kept failing te
   const settle = readdirSync(runDir).flatMap((file) => readFileSync(join(runDir, file), 'utf8').trim().split('\n').map((line) => JSON.parse(line))).find((event) => event.kind === 'settle');
   assert.deepEqual(settle.removed.sort(), ['bad.test.mjs', 'note.txt']);
   assert.equal(settle.moved.length, 1);
+});
+
+test('a kept test that imports project code root-relative from the test area still resolves it after finish moves it into test/', async (t) => {
+  const { root, home } = sandbox(t);
+  mkdirSync(join(root, 'src'));
+  writeFileSync(join(root, 'src', 'two.js'), 'export const two = 2;\n');
+  const host = createNodeHost({ root, home });
+  const run = createRun({ host, id: 'run-imports' });
+  await run.begin();
+  await run.addAsset({ name: 'two.test.mjs', body: "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { two } from '../../../src/two.js';\nconst dynamic = await import(\"../../../src/two.js\");\ntest('two', () => assert.equal(two + dynamic.two, 4));\n", keep: true });
+  assert.deepEqual((await run.runAssets()).passing, ['two.test.mjs']);
+  await run.finish('settled');
+  const moved = join(root, 'test', 'two.test.mjs');
+  assert.match(readFileSync(moved, 'utf8'), /from '\.\.\/src\/two\.js';\nconst dynamic = await import\("\.\.\/src\/two\.js"\)/);
+  assert.equal((await host.bash(`env -u NODE_TEST_CONTEXT node --test ${moved}`)).exitCode, 0);
+  const runDir = join(host.sessionDir, 'runs');
+  const settle = readdirSync(runDir).flatMap((file) => readFileSync(join(runDir, file), 'utf8').trim().split('\n').map((line) => JSON.parse(line))).find((event) => event.kind === 'settle');
+  assert.deepEqual(settle.rewritten, [moved]);
 });
 
 test('finish stops a process a run spawned that is still alive, by its pid', { skip: process.platform === 'win32' && 'POSIX process groups and $! pids' }, async (t) => {

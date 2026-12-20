@@ -300,6 +300,7 @@ test('the run_code description states how tool and host verbs resolve and fail, 
   assert.ok(!plain.description.includes('mcp__'));
   const area = JSON.parse(await plain.execute({ body: "return [await verbs({ name: 'tdd_add' }), await verbs({ name: 'tdd_run' })].map((verb) => verb.description);" }, {}));
   assert.match(area[0], /1 to 128 letters, digits, \., _ or -, with no directory; only names ending in \.test\.js, \.test\.mjs or \.test\.cjs are run/);
+  assert.match(area[0], /imports project code as \.\.\/\.\.\/\.\.\/<path>; when a kept test moves into test\/ at finish, a quoted string starting with \.\.\/\.\.\/\.\.\/ is rewritten to start with \.\.\//);
   assert.match(area[1], /passing lists the files whose every test passed, and each failing file is listed under failures with its exit code and the tail of its output/);
   const result = JSON.parse(await plain.execute({ body: "const settled = await Promise.allSettled([Bash({ command: 'ls /nope' })]); const missing = await fs_stat({ path: 'nope.txt' }); return { reason: JSON.parse(settled[0].reason.message).exit_code, missing: missing.ok, kinds: [(await verbs({ name: 'Bash' })).kind, (await verbs({ name: 'fs_stat' })).kind] };" }, {}));
   assert.deepEqual(result, { reason: 2, missing: false, kinds: ['tool', 'host'] });
