@@ -145,7 +145,7 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
       contextMessages: async () => {
         const base = await instructions.contextMessages();
         const system = Array.isArray(base) ? base : (base?.system ?? []);
-        return { system: [...system, sourceInstructions(eventRegistry)], note: Array.isArray(base) ? null : (base?.note ?? null) };
+        return { system: hostTools.some((tool) => tool.name === 'events_on') ? [...system, sourceInstructions(eventRegistry)] : system, note: Array.isArray(base) ? null : (base?.note ?? null) };
       },
       afterTools: async (calls, results) => {
         await quarantineFailures(results);

@@ -80,3 +80,13 @@ test('the superagent root is told it has no shell or file tool', async (t) => {
   t.after(() => full.close());
   assert.ok(full.offered().includes('run_code'));
 });
+
+test('the superagent root is not told about event subscriptions it cannot make, and a full session is', async (t) => {
+  const { dir, provider } = await dispatch(t);
+  const root = JSON.stringify(provider.requests[0].body.messages);
+  assert.doesNotMatch(root, /events_on/);
+  const full = await createGmSession({ host: createNodeHost({ root: dir, home: dir, fetch: provider.fetch }), settings: fakeSettings(), interactive: false });
+  t.after(() => full.close());
+  await full.prompt('hello');
+  assert.match(JSON.stringify(provider.requests.at(-1).body.messages), /events_on/);
+});
