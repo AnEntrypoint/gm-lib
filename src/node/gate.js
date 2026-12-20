@@ -81,6 +81,11 @@ export const createGate = ({ root, home, env = process.env, out = (text) => proc
         done(127);
       });
       child.on('close', (exitCode, signal) => done(exitCode ?? (signal === 'SIGKILL' ? 137 : 143)));
+      child.on('exit', () => {
+        if (!readTicket(ticket.id).cancelled) return;
+        child.stdout.destroy();
+        child.stderr.destroy();
+      });
     });
     for (const decoder of Object.values(decoders)) {
       const rest = decoder.decode();
