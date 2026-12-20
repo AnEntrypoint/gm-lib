@@ -62,7 +62,7 @@ Every request streams (`stream: true`), so a model that only answers streamed re
 ## How a session works
 
 - With `--scope full` the model is offered one tool, `run_code`. Every other tool is a verb inside it: `await read_file({ path: 'src/index.js' })`, `await Bash({ command: 'npm test' })`. `--surface all` offers each tool at top level instead.
-- Inside `run_code` a host verb (`fs_*`, `row_*`, `tdd_*`, `process_info`, `verify_claim`) never throws: it resolves to `{ ok: true, ...fields }`, or `{ ok: false, code, error }`. A tool verb (`Bash`, `read_file`, `edit_file`, ...) resolves to its result text and throws when the tool fails; `Bash`'s text is JSON with `state` (`completed`, `failed` for a nonzero exit, `stopped` at a timeout) and `exit_code`.
+- Inside `run_code` a host verb (`fs_*`, `row_*`, `tdd_*`, `process_info`, `verify_claim`) never throws: it resolves to `{ ok: true, ...fields }`, or `{ ok: false, code, error }`. A tool verb (`Bash`, `read_file`, `edit_file`, ...) resolves to its result text and throws when the tool fails; `Bash`'s text is JSON with `state` (`completed`, `failed` for a nonzero exit, `stopped` at a timeout) and `exit_code`. `read_file({ path, raw: true })` resolves to the file's exact text, without line numbers.
 - The permission mode decides what asks first: `yolo` (default) runs everything, `auto` asks before shell and code, `ask` also asks before writes.
 - Each turn is saved. `gm -c` continues the latest session in this directory, `gm -r <id>` continues a named one, `gm sessions` lists them. Sessions are kept under `~/.gm/projects/`.
 - Subagents (`Agent`) take a coder, explore or plan profile, and report back to the main session.

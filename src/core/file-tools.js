@@ -184,7 +184,7 @@ const sentinel = ({ shown, total, last, startLine, linesCut, snapshotFull }) => 
   return `${text}.]\n`;
 };
 
-const READ_FIELDS = ['path', 'start_line', 'line_count', 'line_offset', 'column_offset', 'n_lines', 'max_chars', 'force'];
+const READ_FIELDS = ['path', 'start_line', 'line_count', 'line_offset', 'column_offset', 'n_lines', 'max_chars', 'force', 'raw'];
 
 const decodeRead = (input) => {
   const args = decodeArgs('read_file', input, READ_FIELDS);
@@ -217,6 +217,9 @@ const decodeRead = (input) => {
     if (typeof args.raw('force') !== 'boolean') failure('read_file field "force" must be a boolean');
     view.force = args.raw('force');
   }
+  view.raw = args.optionalBool('raw') === true;
+  view.ranged = start !== null || args.raw('line_offset') !== undefined || view.explicitCount;
+  if (view.raw && (args.has('column_offset') || maxChars !== null)) failure('read_file raw takes start_line, line_offset and line_count, not column_offset or max_chars');
   const trimmed = path.trim();
   if (trimmed === '') failure('read_file field "path" must not be empty');
   return { path: trimmed, view };
@@ -231,7 +234,7 @@ const rangeKey = (view) => JSON.stringify([view.startLine, view.tail, view.colum
 
 const readTool = (host, op, tracker) => ({
   name: 'read_file',
-  description: 'Read a text file as numbered lines, or view an image file (PNG, JPEG, GIF, WebP). For part of a large file, pass start_line (or line_offset, negative to read from the end) and line_count (or n_lines).',
+  description: 'Read a text file as numbered lines, or view an image file (PNG, JPEG, GIF, WebP). For part of a large file, pass start_line (or line_offset, negative to read from the end) and line_count (or n_lines). raw: true returns the exact text with no line numbers, for code to process.',
   inputSchema: object({
     path: { type: 'string', description: PATH_DESCRIPTION },
     start_line: { type: 'integer', description: '1-based first line.' },
@@ -241,6 +244,7 @@ const readTool = (host, op, tracker) => ({
     n_lines: { type: 'integer', description: 'Number of lines to read. Same as line_count.' },
     max_chars: { type: 'integer', description: 'Maximum characters in the returned text, including line numbers. Capped at the default limit.' },
     force: { type: 'boolean', description: 'Read the file again even when it is unchanged since your last read of the same range. Defaults to false.' },
+    raw: { type: 'boolean', description: 'Return the exact text of the file (or of the lines chosen by start_line, line_offset and line_count) with no line numbers, header or wrapper, for a run_code body to process; never answered with the unchanged note. Defaults to false.' },
   }, ['path']),
   idempotent: true,
   execute: async (input, context) => {
@@ -255,6 +259,15 @@ const readTool = (host, op, tracker) => ({
       failure(readFailure(error, absolute));
     }
     const rel = shownPath(absolute);
+    if (view.raw) {
+      if (file.binary) failure(`read_file raw: ${rel} is binary or not UTF-8; read its bytes with fs_read`);
+      if (file.capped) failure(`read_file raw: ${rel} is ${file.size} bytes, more than read_file reads (10 MiB); read it in parts without raw, or with Bash`);
+      const text = isSensitiveEnv(absolute) ? redactEnv(file.text) : file.text;
+      if (!view.ranged) return text;
+      const lines = text.split('\n');
+      const first = view.tail !== null ? Math.max(0, lines.length - (text.endsWith('\n') ? 1 : 0) - view.tail) : view.startLine - 1;
+      return lines.slice(first, view.explicitCount ? first + view.lineCount : undefined).join('\n');
+    }
     if (file.binary) return `<path>${rel}</path>\n<content>binary or non-utf8 file omitted (${file.size} bytes)</content>`;
     const snapshotFull = !file.capped;
     const hash = hashText(file.text);

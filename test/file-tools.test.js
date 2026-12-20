@@ -61,3 +61,18 @@ test('concurrent edits and appends to one file all land, and undo restores the c
   await undo.undo();
   assert.equal(nodeFs.readFileSync(join(dir, 'f.txt'), 'utf8'), 'ALPHA\nbeta\nGAMMA\ndelta\n');
 });
+
+test('read_file raw returns the exact text, or the chosen lines, with no numbers or wrapper, every time it is asked', async (t) => {
+  const { dir, tools } = workspace(t);
+  const text = '{ "name": "calc" }\nsecond\tline\nthird\n';
+  writeFileSync(join(dir, 'p.json'), text);
+  const context = { sessionId: 's', step: 1 };
+  assert.equal(await tools.read_file.execute({ path: 'p.json', raw: true }, context), text);
+  assert.equal(await tools.read_file.execute({ path: 'p.json', raw: true }, context), text);
+  assert.equal(await tools.read_file.execute({ path: 'p.json', raw: true, start_line: 2, line_count: 1 }, context), 'second\tline');
+  assert.equal(await tools.read_file.execute({ path: 'p.json', raw: true, line_offset: -1 }, context), 'third\n');
+  await assert.rejects(tools.read_file.execute({ path: 'p.json', raw: true, max_chars: 10 }, context), /raw takes start_line, line_offset and line_count, not column_offset or max_chars/);
+  writeFileSync(join(dir, 'b.bin'), Buffer.from([0, 255, 254, 0, 1]));
+  await assert.rejects(tools.read_file.execute({ path: 'b.bin', raw: true }, context), /b\.bin is binary or not UTF-8; read its bytes with fs_read/);
+  assert.match(await tools.read_file.execute({ path: 'p.json' }, context), /^<path>p\.json<\/path>\n<content>\n\[file: /);
+});
