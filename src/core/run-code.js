@@ -22,8 +22,8 @@ const HOST_VERBS = [
   { name: 'rows', description: 'List the rows of this run with their state.', properties: {}, required: [] },
   { name: 'quarantine', description: 'Record in the run log a field or item that could not be proven, so the other items of a batch can complete.', properties: { field: { type: 'string' }, reason: { type: 'string' } }, required: ['reason'] },
   { name: 'tdd_begin', description: 'Create the test area of this run under work/ephemeral/<run>/, which is gitignored.', properties: {}, required: [] },
-  { name: 'tdd_add', description: 'Write a file into the test area of this run. keep true marks it to survive tdd_clean.', properties: { name: { type: 'string' }, body: { type: 'string' }, keep: { type: 'boolean' } }, required: ['name', 'body'] },
-  { name: 'tdd_run', description: 'Run the test files of the test area with node --test and report each as pass or fail.', properties: {}, required: [] },
+  { name: 'tdd_add', description: 'Write a file into the test area of this run. name is 1 to 128 letters, digits, ., _ or -, with no directory; only names ending in .test.js, .test.mjs or .test.cjs are run. keep true marks the file to survive tdd_clean.', properties: { name: { type: 'string' }, body: { type: 'string' }, keep: { type: 'boolean' } }, required: ['name', 'body'] },
+  { name: 'tdd_run', description: 'Run the test files of the test area with node --test and report each test as pass or fail; passing lists the files whose every test passed, and each failing file is listed under failures with its exit code and the tail of its output.', properties: {}, required: [] },
   { name: 'tdd_clean', description: 'Delete every asset of the test area that is not marked keep.', properties: {}, required: [] },
   { name: 'verify_claim', description: 'Check a claim with checker subagents (default 3, run at once). Two refutations kill it; fewer than two valid votes leave it unverified.', properties: { claim: { type: 'string' }, checkers: { type: 'integer' } }, required: ['claim'] },
 ];
