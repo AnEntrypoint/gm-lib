@@ -169,11 +169,15 @@ export const requestBody = ({ provider, system, messages, tools, effort }) => {
   };
 };
 
+const STRAY_CHARS = 4000;
+
 async function* sseEvents(body, signal) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
   let data = [];
+  let stray = '';
+  let yielded = false;
   const onAbort = () => reader.cancel().catch(() => {});
   signal?.addEventListener('abort', onAbort, { once: true });
   const line = (text) => {
@@ -183,6 +187,7 @@ async function* sseEvents(body, signal) {
       return event;
     }
     if (text.startsWith('data:')) data.push(text.slice(5).trimStart());
+    else if (!yielded && stray.length < STRAY_CHARS && !/^(:|(event|id|retry|data)(:|$))/.test(text)) stray += `${text}\n`;
     return '';
   };
   try {
@@ -200,12 +205,16 @@ async function* sseEvents(body, signal) {
       buffer = lines.pop() + buffer.slice(cut);
       for (const text of lines) {
         const event = line(text);
-        if (event) yield event;
+        if (event) {
+          yielded = true;
+          yield event;
+        }
       }
       if (done) break;
     }
     const event = line(buffer) || line('');
     if (event) yield event;
+    else if (!yielded && stray.trim() !== '') throw Object.assign(new Error('the response body is not an event stream'), { notStream: true, body: stray.slice(0, STRAY_CHARS) });
   } finally {
     signal?.removeEventListener('abort', onAbort);
     await reader.cancel().catch(() => {});
@@ -518,6 +527,10 @@ const attemptModel = async ({ provider, apiKey, system, messages, tools, effort,
     try {
       result = provider.protocol === 'anthropic-messages' ? await readMessages(events, relay) : await readChat(events, relay);
     } catch (error) {
+      if (error?.notStream === true && !signal?.aborted) {
+        const detail = plainDetail(redact(error.body.trim(), apiKey)).slice(0, 400);
+        throw Object.assign(new Error(`${provider.name} answered HTTP ${response.status} with a body that is not an event stream (content-type ${response.headers.get('content-type') ?? 'none'}): ${detail}`), { status: response.status });
+      }
       if (signal?.aborted || error?.streamRead !== true) throw error;
       failure = new Error(`${provider.name} broke the stream before the reply finished (${redact(error.message, apiKey)}); the reply received so far is incomplete`);
       onEvent({ type: 'transport.error', attempt, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });

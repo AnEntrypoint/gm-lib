@@ -127,3 +127,14 @@ test('a cancel during auto model discovery ends the call at once, and the next c
   assert.equal(result.text, 'after');
   assert.equal(hits.key, 2);
 });
+
+test('a 200 whose body is not an event stream fails at once and quotes the body, instead of retrying as a cut stream', async () => {
+  let requests = 0;
+  const fetch = async () => {
+    requests += 1;
+    return new Response(JSON.stringify({ error: { message: 'this model does not support streaming' } }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  const provider = resolveProvider(fakeSettings({ baseUrl: 'https://fake.invalid/v1', retry: { baseMs: 1 } }));
+  await assert.rejects(callModel({ provider, apiKey: 'k-json', system: '', messages: message, tools: [], fetch }), /fake answered HTTP 200 with a body that is not an event stream \(content-type application\/json\): this model does not support streaming/);
+  assert.equal(requests, 1);
+});
