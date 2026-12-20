@@ -200,3 +200,19 @@ test('a reply cut at max_tokens is continued, and a tool call cut mid-arguments 
   assert.match(second.content, /^Your last reply was cut off: the reply reached the output limit of 50 tokens \(max_tokens/);
   assert.match(ends[0], /^echo arguments were cut off: the reply reached the output limit of 50 tokens/);
 });
+
+test('arguments that are not a JSON object are refused with the parse error and the text sent, and replayed as {}', async () => {
+  const provider = scriptedProvider([
+    { tools: [{ name: 'echo', rawArgs: '{"word": "hi" ,,, }' }, { name: 'echo', rawArgs: '["hi"]', id: 'call_array' }] },
+    { text: 'done' },
+  ]);
+  const engine = createGmEngine({ model: 'fake/model', provider: { name: 'fake', baseUrl: 'https://fake.invalid/v1' }, apiKey: 'k', tools: [echo], fetch: provider.fetch });
+  await engine.prompt('go').result;
+  const second = provider.requests[1].body.messages;
+  const [broken, array] = second.filter((entry) => entry.role === 'tool').map((entry) => entry.content);
+  assert.match(broken, /^echo arguments are not valid JSON \(.*JSON.*\), so the call did not run\. You sent: \{"word": "hi" ,,, \}\. Send the call again with its arguments as one JSON object; the conversation shows this call's arguments as \{\}\.$/);
+  assert.match(array, /^echo arguments are not valid JSON \(they are a JSON array, not an object\)/);
+  const replayed = second.find((entry) => entry.role === 'assistant').tool_calls.map((call) => call.function.arguments);
+  assert.deepEqual(replayed, ['{}', '{}']);
+  assert.doesNotMatch(JSON.stringify(second), /__invalid|__error/);
+});

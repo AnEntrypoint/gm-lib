@@ -25,6 +25,8 @@ const promptText = (input) => {
   }).join('\n');
 };
 
+const quoteArguments = (text) => (text.length > 400 ? `${text.slice(0, 280)} ... ${text.slice(-100)}` : text);
+
 const aliased = (tool, input) => (tool.aliases && input && typeof input === 'object' && !Array.isArray(input) ? Object.fromEntries(Object.entries(input).map(([key, value]) => [tool.aliases[key] ?? key, value])) : input);
 
 const validateTools = (tools) => {
@@ -220,7 +222,7 @@ export const createGmEngine = (options = {}) => {
         content = `unknown tool: ${call.name}`;
         isError = true;
       } else if (invalid !== undefined) {
-        content = cut ? `${call.name} arguments were cut off: ${cutNote()} while writing them, so the call did not run. Send it again in smaller parts, for example a large file as several writes or edits.` : `${call.name} arguments must be valid JSON`;
+        content = cut ? `${call.name} arguments were cut off: ${cutNote()} while writing them, so the call did not run. Send it again in smaller parts, for example a large file as several writes or edits.` : `${call.name} arguments are not valid JSON (${call.input.__error ?? 'they did not parse'}), so the call did not run. You sent: ${quoteArguments(invalid)}. Send the call again with its arguments as one JSON object; the conversation shows this call's arguments as {}.`;
         isError = true;
       } else if (schemaProblems(tool.inputSchema, aliased(tool, call.input ?? {})).length > 0) {
         content = `${call.name} arguments are invalid: ${schemaProblems(tool.inputSchema, aliased(tool, call.input ?? {})).map((problem) => `field "${problem.field}" ${problem.reason}`).join('; ')}`;

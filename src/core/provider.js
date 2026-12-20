@@ -112,11 +112,14 @@ const argumentsOf = (text) => {
   if (!text) return {};
   try {
     const parsed = JSON.parse(text);
-    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : { __invalid: text };
-  } catch {
-    return { __invalid: text };
+    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+    return { __invalid: text, __error: `they are a JSON ${Array.isArray(parsed) ? 'array' : parsed === null ? 'null' : typeof parsed}, not an object` };
+  } catch (error) {
+    return { __invalid: text, __error: String(error?.message ?? error) };
   }
 };
+
+const replayedInput = (input) => (input?.__invalid !== undefined ? {} : input ?? {});
 
 const chatContent = (content) => (typeof content === 'string' ? content : content.map((block) => (block.type === 'image' ? { type: 'image_url', image_url: { url: `data:${block.mediaType};base64,${block.data}` } } : { type: 'text', text: block.text })));
 
@@ -132,7 +135,7 @@ const chatMessages = (system, messages, bare) => {
         role: 'assistant',
         content: message.text || null,
         ...(message.reasoning ? { reasoning_content: message.reasoning } : {}),
-        ...(calls.length ? { tool_calls: calls.map((call) => ({ id: portableId(call.id), type: 'function', function: { name: call.name, arguments: JSON.stringify(bare.has(call.name) ? { reason: BARE_REASON } : call.input ?? {}) } })) } : {}),
+        ...(calls.length ? { tool_calls: calls.map((call) => ({ id: portableId(call.id), type: 'function', function: { name: call.name, arguments: JSON.stringify(bare.has(call.name) ? { reason: BARE_REASON } : replayedInput(call.input)) } })) } : {}),
       });
     } else out.push({ role: 'tool', tool_call_id: portableId(message.id), content: chatContent(message.content) });
   }
@@ -150,7 +153,7 @@ const anthropicMessages = (messages) => {
     if (message.role === 'user') push('user', { type: 'text', text: message.content });
     else if (message.role === 'assistant') {
       if (message.text) push('assistant', { type: 'text', text: message.text });
-      for (const call of message.toolCalls ?? []) push('assistant', { type: 'tool_use', id: portableId(call.id), name: call.name, input: call.input ?? {} });
+      for (const call of message.toolCalls ?? []) push('assistant', { type: 'tool_use', id: portableId(call.id), name: call.name, input: replayedInput(call.input) });
     } else push('user', { type: 'tool_result', tool_use_id: portableId(message.id), content: anthropicContent(message.content), ...(message.isError ? { is_error: true } : {}) });
   }
   return out;
