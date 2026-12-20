@@ -28,3 +28,16 @@ test('a named pipe in the workspace is refused or skipped instead of blocking th
   assert.throws(() => host.fsOp({ op: 'copy', from: 'pipe', to: 'copy' }), /ENOTREG/);
   assert.deepEqual(host.fsOp({ op: 'walk', path: dir }).files, ['a.txt']);
 });
+
+test('edit_file matches a multi-line old_string in a CRLF file and keeps the file CRLF', async (t) => {
+  const { dir, tools } = workspace(t);
+  writeFileSync(join(dir, 'crlf.txt'), 'one\r\ntwo\r\nthree\r\n');
+  assert.match(await tools.edit_file.execute({ path: 'crlf.txt', old_string: 'one\ntwo', new_string: 'uno\ndos\nmas' }), /edited crlf\.txt/);
+  assert.equal(nodeFs.readFileSync(join(dir, 'crlf.txt'), 'utf8'), 'uno\r\ndos\r\nmas\r\nthree\r\n');
+  await tools.edit_file.execute({ path: 'crlf.txt', old_string: 'three', new_string: 'tres\nfin' });
+  assert.equal(nodeFs.readFileSync(join(dir, 'crlf.txt'), 'utf8'), 'uno\r\ndos\r\nmas\r\ntres\r\nfin\r\n');
+  writeFileSync(join(dir, 'mixed.txt'), 'a\r\nb\nc\n');
+  await tools.edit_file.execute({ path: 'mixed.txt', old_string: 'b\nc', new_string: 'B\nC' });
+  assert.equal(nodeFs.readFileSync(join(dir, 'mixed.txt'), 'utf8'), 'a\r\nB\nC\n');
+  await assert.rejects(tools.edit_file.execute({ path: 'mixed.txt', old_string: 'a\nB', new_string: 'x' }), /old_string not found/);
+});

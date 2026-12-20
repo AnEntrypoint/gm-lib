@@ -333,6 +333,13 @@ export const applyEdit = (text, { oldString, newString, replaceAll = false }) =>
       found = occurrences(text, needle);
     }
   }
+  const crlfOnly = text.includes('\r\n') && !/(^|[^\r])\n/.test(text);
+  const crlf = (value) => value.replace(/\r?\n/g, '\r\n');
+  if (found === 0 && crlfOnly && needle.includes('\n') && occurrences(text, crlf(needle)) > 0) {
+    needle = crlf(needle);
+    found = occurrences(text, needle);
+  }
+  if (crlfOnly) replacement = crlf(replacement);
   if (found === 0) failure('edit_file failed: old_string not found in file. Re-read the file to see its current contents; if the change is already applied, do not retry this edit.');
   if (found > 1 && !replaceAll) failure(`edit_file failed: old_string is not unique (found ${found} occurrences), provide more context`);
   return replaceAll ? text.split(needle).join(replacement) : text.replace(needle, () => replacement);
