@@ -531,7 +531,8 @@ const attemptModel = async ({ provider, apiKey, system, messages, tools, effort,
         const detail = plainDetail(redact(error.body.trim(), apiKey)).slice(0, 400);
         throw Object.assign(new Error(`${provider.name} answered HTTP ${response.status} with a body that is not an event stream (content-type ${response.headers.get('content-type') ?? 'none'}): ${detail}`), { status: response.status });
       }
-      if (signal?.aborted || error?.streamRead !== true) throw error;
+      throwIfAborted(signal);
+      if (error?.streamRead !== true) throw error;
       failure = new Error(`${provider.name} broke the stream before the reply finished (${redact(error.message, apiKey)}); the reply received so far is incomplete`);
       onEvent({ type: 'transport.error', attempt, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });
       if (attempt < retry.attempts && !emitted) {

@@ -128,6 +128,24 @@ test('a cancel during auto model discovery ends the call at once, and the next c
   assert.equal(hits.key, 2);
 });
 
+test('a cancel in the middle of a streamed reply rejects with an AbortError, as a cancel before the response does', async () => {
+  const fetch = async (url, init) => new Response(new ReadableStream({
+    start(stream) {
+      stream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: 'once upon' }, finish_reason: null }] })}\n\n`));
+      init.signal.addEventListener('abort', () => stream.error(init.signal.reason), { once: true });
+    },
+  }), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  const provider = resolveProvider(fakeSettings({ baseUrl: 'https://fake.invalid/v1' }));
+  const controller = new AbortController();
+  const deltas = [];
+  const call = callModel({ provider, apiKey: 'k-mid-abort', system: '', messages: message, tools: [], fetch, signal: controller.signal, onDelta: (delta) => {
+    deltas.push(delta);
+    controller.abort();
+  } });
+  await assert.rejects(call, { name: 'AbortError' });
+  assert.deepEqual(deltas, [{ type: 'text_delta', delta: 'once upon' }]);
+});
+
 test('a 200 whose body is not an event stream fails at once and quotes the body, instead of retrying as a cut stream', async () => {
   let requests = 0;
   const fetch = async () => {
