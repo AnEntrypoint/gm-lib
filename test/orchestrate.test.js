@@ -73,6 +73,7 @@ test('the superagent root is told it has no shell or file tool', async (t) => {
   const system = provider.requests[0].body.messages[0].content;
   assert.match(system, /superagent dispatcher/);
   assert.match(system, /There is no Bash, run_code, file, git, gate or subagent tool here/);
+  assert.ok(system.indexOf('There is no WaitFor here: you wait for a peer with its instruct call') > system.indexOf('such as WaitFor'));
   assert.doesNotMatch(system, /The Bash tool starts a fresh bash process/);
   assert.doesNotMatch(system, /run_code bodies run in this Node process/);
   const full = await createGmSession({ host: createNodeHost({ root: dir, home: dir, fetch: provider.fetch }), settings: fakeSettings(), interactive: false });
