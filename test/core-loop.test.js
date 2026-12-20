@@ -150,7 +150,7 @@ test('run_code replies are the value alone: console only when printed, failures 
   const replies = toolMessages(provider.requests[4].body).map((message) => message.content);
   assert.equal(replies[0], '{"a":1}');
   assert.deepEqual(JSON.parse(replies[1]), { value: 2, console: 'hi\n' });
-  assert.deepEqual(Object.keys(JSON.parse(replies[2])).sort(), ['mode', 'mtimeMs', 'size', 'type']);
+  assert.deepEqual(Object.keys(JSON.parse(replies[2])).sort(), ['mode', 'mtimeMs', 'ok', 'size', 'type']);
   assert.deepEqual(JSON.parse(replies[2]).size, 3);
   assert.deepEqual(JSON.parse(replies[3]), { error: 'boom' });
 });
@@ -295,8 +295,9 @@ test('the run_code description states how tool and host verbs resolve and fail, 
   });
   const plain = createRunCodeTool(host, () => [failing]);
   assert.match(plain.description, /kind tool resolves to its result text/);
-  assert.match(plain.description, /rejects with an Error whose message is that text/);
-  assert.match(plain.description, /kind host resolves to its value and reports a failure as \{ ok: false, error \}/);
+  assert.match(plain.description, /rejects when the tool fails, with an Error whose message is that text/);
+  assert.match(plain.description, /kind host never rejects and resolves to an object, \{ ok: true, \.\.\.fields \} on success/);
+  assert.match(plain.description, /\{ ok: false, code, error \} on failure/);
   assert.ok(!plain.description.includes('mcp__'));
   const area = JSON.parse(await plain.execute({ body: "return [await verbs({ name: 'tdd_add' }), await verbs({ name: 'tdd_run' })].map((verb) => verb.description);" }, {}));
   assert.match(area[0], /1 to 128 letters, digits, \., _ or -, with no directory; only names ending in \.test\.js, \.test\.mjs or \.test\.cjs are run/);
@@ -365,4 +366,37 @@ test('edit_file requires old_string and new_string in its schema, and the old an
   assert.match(aliased, /^edited /);
   assert.match(bare, /edit_file arguments are invalid: field "old_string" is required; field "new_string" is required/);
   assert.equal(readFileSync(join(root, 'a.txt'), 'utf8'), 'two\n');
+});
+
+test('every host verb resolves to an object with ok: true on success, so a void verb keeps its key and a success check holds', async (t) => {
+  const { root } = workspace(t);
+  const host = createNodeHost({ root });
+  const tool = createRunCodeTool(host, () => []);
+  const value = JSON.parse(await tool.execute({ body: [
+    "const made = await fs_mkdir({ path: 'build/out', recursive: true });",
+    "const wrote = await fs_write({ path: 'build/out/r.txt', text: 'hello' });",
+    "const both = await fs_write({ path: 'x', text: 'a', base64: 'YQ==' });",
+    "const exists = await fs_exists({ path: 'build/out/r.txt' });",
+    "const listed = await fs_readdir({ path: 'build/out' });",
+    "const text = await fs_read({ path: 'build/out/r.txt', encoding: 'utf8' });",
+    "const bytes = await fs_read({ path: 'build/out/r.txt' });",
+    "const copied = await fs_copy({ from: 'build/out/r.txt', to: 'c.txt' });",
+    "const moved = await fs_rename({ from: 'c.txt', to: 'd.txt' });",
+    "const removed = await fs_remove({ path: 'd.txt' });",
+    "const missing = await fs_mkdir({});",
+    "const norun = await row_add({ text: 'x' });",
+    "return { made, wrote, both, exists, listed, text, bytes, copied, moved, removed, missing, norun, ok: [made, wrote, exists, listed, text, copied, moved, removed].every((entry) => entry.ok === true) };",
+  ].join('\n') }, {}));
+  assert.equal(value.ok, true);
+  assert.deepEqual(value.made, { ok: true, path: 'build/out' });
+  assert.equal(value.wrote.bytes, 5);
+  assert.equal(value.both.code, 'EINVAL');
+  assert.deepEqual(value.exists, { ok: true, exists: true });
+  assert.deepEqual(value.listed, { ok: true, entries: [{ name: 'r.txt', type: 'file' }] });
+  assert.deepEqual(value.text, { ok: true, text: 'hello' });
+  assert.deepEqual(value.bytes, { ok: true, base64: 'aGVsbG8=' });
+  assert.deepEqual(value.copied, { ok: true, from: 'build/out/r.txt', to: 'c.txt' });
+  assert.deepEqual(value.removed, { ok: true, path: 'd.txt' });
+  assert.deepEqual(value.missing, { ok: false, code: 'EINVAL', error: 'field "path" must be a string' });
+  assert.deepEqual(value.norun, { ok: false, code: 'ENORUN', error: 'no run is open' });
 });

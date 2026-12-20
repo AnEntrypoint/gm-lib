@@ -64,7 +64,7 @@ export const createEphemeral = ({ host, workspace, id }) => {
       passing = new Set(runs.filter(({ result }) => result.exitCode === 0).map(({ name }) => name));
       const tests = runs.flatMap(({ name, result }) => topLevelResults(result.output).map((test) => ({ ...test, file: name })));
       const failures = runs.filter(({ name }) => !passing.has(name)).map(({ name, result }) => ({ file: name, exitCode: result.exitCode, output: String(result.output).slice(-FAILURE_CHARS) }));
-      return { ok: passing.size === files.length, passing: [...passing].sort(), pass: tests.filter((test) => test.ok).length, fail: tests.filter((test) => !test.ok).length, tests, ...(failures.length > 0 ? { failures } : {}) };
+      return { ok: passing.size === files.length, ...(failures.length > 0 ? { error: `${failures.length} of ${files.length} test files failed: ${failures.map((failed) => failed.file).join(', ')}` } : {}), passing: [...passing].sort(), pass: tests.filter((test) => test.ok).length, fail: tests.filter((test) => !test.ok).length, tests, ...(failures.length > 0 ? { failures } : {}) };
     },
     async clean() {
       const { keep } = await manifest();

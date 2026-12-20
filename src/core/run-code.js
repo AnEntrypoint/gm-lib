@@ -10,8 +10,8 @@ const HOST_VERBS = [
   { name: 'process_info', description: 'Report cwd, pid, platform, homedir, tmpdir, parallelism and env.', properties: {}, required: [] },
   { name: 'fs_exists', description: 'Report whether a path exists.', properties: { path: { type: 'string' } }, required: ['path'] },
   { name: 'fs_stat', description: 'Report type, size, mode and mtimeMs of a path.', properties: { path: { type: 'string' }, follow: { type: 'boolean' } }, required: ['path'] },
-  { name: 'fs_read', description: 'Read a whole file as base64.', properties: { path: { type: 'string' } }, required: ['path'] },
-  { name: 'fs_write', description: 'Write base64 bytes to a file, replacing it or appending.', properties: { path: { type: 'string' }, base64: { type: 'string' }, append: { type: 'boolean' } }, required: ['path', 'base64'] },
+  { name: 'fs_read', description: 'Read a whole file: { ok: true, base64 } by default, or { ok: true, text } with encoding utf8.', properties: { path: { type: 'string' }, encoding: { type: 'string', enum: ['base64', 'utf8'] } }, required: ['path'] },
+  { name: 'fs_write', description: 'Write a file from base64 bytes or from text, replacing it or appending.', properties: { path: { type: 'string' }, base64: { type: 'string' }, text: { type: 'string' }, append: { type: 'boolean' } }, required: ['path'] },
   { name: 'fs_readdir', description: 'List the entries of a directory.', properties: { path: { type: 'string' } }, required: ['path'] },
   { name: 'fs_mkdir', description: 'Create a directory.', properties: { path: { type: 'string' }, recursive: { type: 'boolean' } }, required: ['path'] },
   { name: 'fs_remove', description: 'Remove a file or directory.', properties: { path: { type: 'string' }, recursive: { type: 'boolean' }, force: { type: 'boolean' } }, required: ['path'] },
@@ -28,13 +28,13 @@ const HOST_VERBS = [
   { name: 'verify_claim', description: 'Check a claim with checker subagents (default 3, run at once). Two refutations kill it; fewer than two valid votes leave it unverified.', properties: { claim: { type: 'string' }, checkers: { type: 'integer' } }, required: ['claim'] },
 ];
 
-const reply = (fields) => fields;
+const reply = (fields) => ({ ok: true, ...fields });
 
 const verdictOf = (text) => (/REFUTED/.test(text) ? 'refuted' : /HOLDS/.test(text) ? 'holds' : 'error');
 
 const verifyViaAgents = async (args, dispatch) => {
   const claim = String(args.claim ?? '');
-  if (claim === '') throw new Error('field "claim" must be a string');
+  if (claim === '') throw Object.assign(new Error('field "claim" must be a string'), { code: 'EINVAL' });
   const checkers = Number.isInteger(args.checkers) && args.checkers > 0 ? args.checkers : 3;
   const verdicts = await Promise.all(Array.from({ length: checkers }, (_, index) => dispatch('Agent', {
     description: `checker ${index}`,
@@ -55,7 +55,7 @@ const invalidField = (name, expected) => ({ ok: false, code: 'EINVAL', error: `f
 const stringField = (args, name) => (typeof args?.[name] === 'string' ? args[name] : null);
 
 const textField = (args, name) => {
-  if (typeof args?.[name] !== 'string') throw new Error(`field "${name}" must be a string`);
+  if (typeof args?.[name] !== 'string') throw Object.assign(new Error(`field "${name}" must be a string`), { code: 'EINVAL' });
   return args[name];
 };
 
@@ -63,7 +63,8 @@ const runVerb = (runOf) => (fn) => async (args) => {
   const current = runOf();
   if (!current) return { ok: false, code: 'ENORUN', error: 'no run is open' };
   try {
-    return await fn(current, args ?? {});
+    const value = await fn(current, args ?? {});
+    return value?.ok === false ? value : reply(value);
   } catch (error) {
     return hostError(error);
   }
@@ -88,32 +89,43 @@ const hostVerbImpl = (host, runOf = () => null) => {
     process_info: async () => {
       const snapshot = host.localState?.();
       const workspace = host.workspace ?? '/workspace';
-      return { cwd: snapshot?.run?.cwd ?? workspace, argv: [], execPath: 'gm', pid: 1, platform: 'browser', version: '', release: '', homedir: host.home ?? workspace, tmpdir: '/tmp', tz: Intl.DateTimeFormat().resolvedOptions().timeZone ?? '', parallelism: globalThis.navigator?.hardwareConcurrency ?? 1, ...(host.processInfo?.() ?? {}) };
+      return { ok: true, cwd: snapshot?.run?.cwd ?? workspace, argv: [], execPath: 'gm', pid: 1, platform: 'browser', version: '', release: '', homedir: host.home ?? workspace, tmpdir: '/tmp', tz: Intl.DateTimeFormat().resolvedOptions().timeZone ?? '', parallelism: globalThis.navigator?.hardwareConcurrency ?? 1, ...(host.processInfo?.() ?? {}) };
     },
-    fs_exists: withFields(['path'], async ({ path }) => (await op({ op: 'stat', path })).exists),
+    fs_exists: withFields(['path'], async ({ path }) => reply({ exists: (await op({ op: 'stat', path })).exists })),
     fs_stat: withFields(['path'], async ({ path }) => {
       const info = await op({ op: 'stat', path });
       if (!info.exists) return { ok: false, code: 'ENOENT', error: `ENOENT: no such file or directory: ${info.path}` };
-      return { type: info.type, size: info.size, mode: info.mode, mtimeMs: info.mtimeMs };
+      return reply({ type: info.type, size: info.size, mode: info.mode, mtimeMs: info.mtimeMs });
     }),
-    fs_read: withFields(['path'], async ({ path }) => (await op({ op: 'readBase64', path })).base64),
-    fs_write: withFields(['path', 'base64'], async ({ path, base64, ...rest }) => reply(void (await op({ op: 'write', path, base64, ...flags(rest, ['append']) })))),
+    fs_read: withFields(['path'], async ({ path, encoding = 'base64' }) => {
+      if (encoding !== 'base64' && encoding !== 'utf8') return invalidField('encoding', 'base64 or utf8');
+      if (encoding === 'base64') return reply({ base64: (await op({ op: 'readBase64', path })).base64 });
+      const file = await op({ op: 'read', path });
+      if (file.binary) return { ok: false, code: 'EILSEQ', error: `EILSEQ: ${path} is binary or not UTF-8; read it with encoding base64` };
+      if (file.capped) return { ok: false, code: 'EFBIG', error: `EFBIG: ${path} is ${file.size} bytes, more than fs_read reads as text (10 MiB); read it with encoding base64, or in parts with read_file` };
+      return reply({ text: file.text });
+    }),
+    fs_write: withFields(['path'], async ({ path, base64, text, ...rest }) => {
+      if ((typeof base64 === 'string') === (typeof text === 'string')) return { ok: false, code: 'EINVAL', error: 'fs_write takes one of the string fields "base64" or "text"' };
+      const written = await op({ op: 'write', path, ...(typeof text === 'string' ? { content: text } : { base64 }), ...flags(rest, ['append']) });
+      return reply({ path: written?.path ?? path, bytes: written?.bytes });
+    }),
     fs_readdir: withFields(['path'], async ({ path }) => {
       const listing = await op({ op: 'list', path });
-      return listing.entries.map((entry, index) => ({ name: entry.replace(/\/$/, ''), type: listing.kinds[index] }));
+      return reply({ entries: listing.entries.map((entry, index) => ({ name: entry.replace(/\/$/, ''), type: listing.kinds[index] })) });
     }),
-    fs_mkdir: withFields(['path'], async ({ path, ...rest }) => reply(void (await op({ op: 'mkdir', path, ...flags(rest, ['recursive']) })))),
-    fs_remove: withFields(['path'], async ({ path, ...rest }) => reply(void (await op({ op: 'remove', path, ...flags(rest, ['recursive', 'force']) })))),
-    fs_rename: withFields(['from', 'to'], async ({ from, to }) => reply(void (await op({ op: 'rename', from, to })))),
-    fs_copy: withFields(['from', 'to'], async ({ from, to, ...rest }) => reply(void (await op({ op: 'copy', from, to, ...flags(rest, ['recursive']) })))),
+    fs_mkdir: withFields(['path'], async ({ path, ...rest }) => (await op({ op: 'mkdir', path, ...flags(rest, ['recursive']) }), reply({ path }))),
+    fs_remove: withFields(['path'], async ({ path, ...rest }) => (await op({ op: 'remove', path, ...flags(rest, ['recursive', 'force']) }), reply({ path }))),
+    fs_rename: withFields(['from', 'to'], async ({ from, to }) => (await op({ op: 'rename', from, to }), reply({ from, to }))),
+    fs_copy: withFields(['from', 'to'], async ({ from, to, ...rest }) => (await op({ op: 'copy', from, to, ...flags(rest, ['recursive']) }), reply({ from, to }))),
     row_add: inRun((run, args) => run.rowAdd(textField(args, 'text'))),
     row_done: inRun((run, args) => run.rowDone(textField(args, 'id'))),
-    rows: inRun((run) => run.rows()),
+    rows: inRun(async (run) => ({ rows: run.rows() })),
     quarantine: inRun((run, args) => run.quarantine(args.field ?? null, textField(args, 'reason'))),
     tdd_begin: inRun((run) => run.beginAssets()),
     tdd_add: inRun((run, args) => run.addAsset({ name: textField(args, 'name'), body: textField(args, 'body'), keep: args.keep === true })),
     tdd_run: inRun((run) => run.runAssets()),
-    tdd_clean: inRun((run) => run.cleanAssets()),
+    tdd_clean: inRun(async (run) => ({ removed: await run.cleanAssets() })),
   };
 };
 
@@ -166,7 +178,7 @@ export const createRunCodeTool = (host, siblings, { hostVerbs = HOST_VERBS.map((
     name: 'run_code',
     get description() {
       const all = names();
-      return `Run a JavaScript function body and return its value. <verb>(args) calls a verb and returns a promise, so await it; verbs and call are verbs too. verbs({names:true}) lists names, verbs({name}) gives a description, input schema and kind, and call(name, args) calls any verb by name. A verb of kind tool resolves to its result text, so Bash resolves to a JSON string to JSON.parse for exit_code and output_delta; when the tool fails (Bash: a nonzero exit) the call rejects with an Error whose message is that text, so catch it or use Promise.allSettled to keep the body going. A verb of kind host resolves to its value and reports a failure as { ok: false, error } without rejecting.${all.some((name) => name.startsWith('mcp__')) ? ' MCP tools are verbs named mcp__<server>__<tool>.' : ''} Verbs: ${all.join(', ')}.`;
+      return `Run a JavaScript function body and return its value. <verb>(args) calls a verb and returns a promise, so await it; verbs and call are verbs too. verbs({names:true}) lists names, verbs({name}) gives a description, input schema and kind, and call(name, args) calls any verb by name. Two result shapes: a verb of kind host never rejects and resolves to an object, { ok: true, ...fields } on success (fs_exists { ok, exists }, fs_read { ok, base64 } or with encoding utf8 { ok, text }, fs_readdir { ok, entries }, fs_mkdir { ok, path }) and { ok: false, code, error } on failure. A verb of kind tool resolves to its result text and rejects when the tool fails, with an Error whose message is that text, so catch it or use Promise.allSettled to keep the body going: Bash resolves to a JSON string to JSON.parse for state, exit_code and output_delta, and rejects on a nonzero exit (state failed) or a timeout (state stopped).${all.some((name) => name.startsWith('mcp__')) ? ' MCP tools are verbs named mcp__<server>__<tool>.' : ''} Verbs: ${all.join(', ')}.`;
     },
     inputSchema: {
       type: 'object',
@@ -204,7 +216,13 @@ export const createRunCodeTool = (host, siblings, { hostVerbs = HOST_VERBS.map((
       };
       const dispatch = async (name, args) => {
         if (name === 'verbs') return verbs(args);
-        if (name === 'verify_claim') return verifyViaAgents(args ?? {}, dispatch);
+        if (name === 'verify_claim') {
+          try {
+            return reply(await verifyViaAgents(args ?? {}, dispatch));
+          } catch (error) {
+            return hostError(error);
+          }
+        }
         const target = ALIASES[name] ?? name;
         const tool = tools.get(target);
         if (tool) {

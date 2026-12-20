@@ -45,21 +45,21 @@ Buildless to iterate, built to distribute: source runs as written under plain `n
 
 ## Reply shapes
 
-A run_code reply is the verb's value alone: a success is its JSON value (a promise inside it reads `[unawaited Promise: put await before the verb call]` and a function `[function: not called; ...]`, where JSON alone gave `{}` or dropped the key: real GLM and DeepSeek bodies returned `verbs({ name })` without `await` and `{ Bash }` for the verb itself, and took the empty result for a broken verb), `console` appears only when the body printed, `console_dropped` only when lines were dropped, and `notice` only on the batch notice. A failure is `{"error": "..."}`. A host verb returns its fields without an `ok` wrapper; a failed host verb returns `{ok: false, error}` and does not stop the body. A tool verb (`Bash`, `read_file`, `edit_file`, ...) resolves to its result text, and a failed one (`Bash`: a nonzero exit) rejects with an Error whose message is that text. The `run_code` description says so, and names `mcp__<server>__<tool>` verbs only when one is offered; before, it said neither, and real models spent a body probing the shape (`res.exit_code` came back undefined, a rejected `Bash` was read through `Object.getOwnPropertyNames`).
+A run_code reply is the verb's value alone: a success is its JSON value (a promise inside it reads `[unawaited Promise: put await before the verb call]` and a function `[function: not called; ...]`, where JSON alone gave `{}` or dropped the key: real GLM and DeepSeek bodies returned `verbs({ name })` without `await` and `{ Bash }` for the verb itself, and took the empty result for a broken verb), `console` appears only when the body printed, `console_dropped` only when lines were dropped, and `notice` only on the batch notice. A failure is `{"error": "..."}`. A host verb (decided 2026-12-20, a behaviour change) never rejects and resolves to an object: `{ ok: true, ...fields }` on success (`fs_exists` `{ ok, exists }`, `fs_read` `{ ok, base64 }` or with `encoding: 'utf8'` `{ ok, text }`, `fs_write` `{ ok, path, bytes }` from `base64` or `text`, `fs_readdir` `{ ok, entries }`, `fs_mkdir`/`fs_remove` `{ ok, path }`, `fs_copy`/`fs_rename` `{ ok, from, to }`, `rows` `{ ok, rows }`, `tdd_clean` `{ ok, removed }`, `verify_claim` `{ ok, claim, status, votes }`), and `{ ok: false, code, error }` on failure; a `tdd_run` with a failing file is `ok: false` with `error` naming the files. Before, a success had no `ok` (a real DeepSeek body wrote `if (!added.ok) return` after `tdd_add` and lost its result), a void verb (`fs_mkdir`, `fs_write`, ...) resolved to `undefined` so its key vanished from the reply, `fs_exists` was a bare boolean and `fs_read` a bare base64 string. Witnesses: `test/core-loop.test.js`, `test/run-ledger.test.js`. A tool verb (`Bash`, `read_file`, `edit_file`, ...) resolves to its result text, and a failed one (`Bash`: a nonzero exit) rejects with an Error whose message is that text. The `run_code` description says so, and names `mcp__<server>__<tool>` verbs only when one is offered; before, it said neither, and real models spent a body probing the shape (`res.exit_code` came back undefined, a rejected `Bash` was read through `Object.getOwnPropertyNames`).
 
 Sizes in characters of the reply text, measured by calling the run_code tool directly on the Node host (before: the nested `{ok, value: {ok, ...}, console, console_dropped}` envelope; after: the value alone):
 
-| Shape | Before | After |
-| --- | --- | --- |
-| `fs_stat` | 131 | 68 |
-| `fs_exists` | 78 | 4 |
-| `fs_readdir` | 1121 | 1056 |
-| `value_object` | 70 | 17 |
-| `console_line` | 58 | 28 |
-| `error_case` | 60 | 16 |
-| `unknown_verb` | 74 | 30 |
+| Shape | Before | After | With `ok` (2026-12-20) |
+| --- | --- | --- | --- |
+| `fs_stat` | 131 | 68 | 79 |
+| `fs_exists` | 78 | 4 | 25 |
+| `fs_readdir` | 1121 | 1056 | 672 → 694 (measured on another directory) |
+| `value_object` | 70 | 17 | 17 |
+| `console_line` | 58 | 28 | 28 |
+| `error_case` | 60 | 16 | 16 |
+| `unknown_verb` | 74 | 30 | 31 |
 
-The third single-call body in a row adds the batch notice, so `fs_readdir` in the measurement carries it. This is the ceiling: a new reply shape must not exceed its recorded size.
+The third single-call body in a row adds the batch notice, so `fs_readdir` in the measurement carries it. This is the ceiling: a new reply shape must not exceed its recorded size. The `ok` field and a named field for a bare value (`exists`, `entries`, `base64`) were added over it on purpose, about 10 to 22 characters a reply, because a missing `ok` lost a real model's result; the script is `fs_stat`, `fs_exists`, `fs_readdir` of `.`, then the four value bodies, run against one `createRunCodeTool` on the Node host.
 
 ## Git call sites
 
