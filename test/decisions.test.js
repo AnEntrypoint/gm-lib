@@ -62,7 +62,7 @@ test('finish moves a kept passing test into test/, and removes a kept failing te
   const finished = await run.finish('settled');
   assert.equal(finished.finished, true);
   assert.equal(existsSync(join(root, 'test', 'ok.test.mjs')), true);
-  assert.equal(existsSync(join(root, 'work', 'ephemeral', 'run-settle')), false);
+  assert.equal(existsSync(join(root, '.gm-ephemeral-run-settle')), false);
   assert.equal(existsSync(join(root, 'test', 'bad.test.mjs')), false);
   const runDir = join(host.sessionDir, 'runs');
   const settle = readdirSync(runDir).flatMap((file) => readFileSync(join(runDir, file), 'utf8').trim().split('\n').map((line) => JSON.parse(line))).find((event) => event.kind === 'settle');
@@ -70,22 +70,28 @@ test('finish moves a kept passing test into test/, and removes a kept failing te
   assert.equal(settle.moved.length, 1);
 });
 
-test('a kept test that imports project code root-relative from the test area still resolves it after finish moves it into test/', async (t) => {
+test('the test area sits beside test/, so a bare node --test skips it and a kept test moves into test/ unchanged', async (t) => {
   const { root, home } = sandbox(t);
   mkdirSync(join(root, 'src'));
   writeFileSync(join(root, 'src', 'two.js'), 'export const two = 2;\n');
   const host = createNodeHost({ root, home });
   const run = createRun({ host, id: 'run-imports' });
   await run.begin();
-  await run.addAsset({ name: 'two.test.mjs', body: "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { two } from '../../../src/two.js';\nconst dynamic = await import(\"../../../src/two.js\");\ntest('two', () => assert.equal(two + dynamic.two, 4));\n", keep: true });
+  await run.addAsset({ name: 'two.test.mjs', body: "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { two } from '../src/two.js';\nconst dynamic = await import(\"../src/two.js\");\ntest('two', () => assert.equal(two + dynamic.two, 4));\n", keep: true });
   assert.deepEqual((await run.runAssets()).passing, ['two.test.mjs']);
+  const bare = await host.bash('env -u NODE_TEST_CONTEXT node --test');
+  assert.doesNotMatch(bare.output, /two/);
+  assert.match(bare.output, /tests 0/);
   await run.finish('settled');
   const moved = join(root, 'test', 'two.test.mjs');
   assert.match(readFileSync(moved, 'utf8'), /from '\.\.\/src\/two\.js';\nconst dynamic = await import\("\.\.\/src\/two\.js"\)/);
-  assert.equal((await host.bash(`env -u NODE_TEST_CONTEXT node --test '${moved.replaceAll('\\', '/')}'`)).exitCode, 0);
+  const after = await host.bash('env -u NODE_TEST_CONTEXT node --test');
+  assert.equal(after.exitCode, 0);
+  assert.match(after.output, /pass 1/);
   const runDir = join(host.sessionDir, 'runs');
   const settle = readdirSync(runDir).flatMap((file) => readFileSync(join(runDir, file), 'utf8').trim().split('\n').map((line) => JSON.parse(line))).find((event) => event.kind === 'settle');
-  assert.deepEqual(settle.rewritten.map((path) => path.replaceAll('\\', '/')), [moved.replaceAll('\\', '/')]);
+  assert.deepEqual(settle.moved.map((path) => path.replaceAll('\\', '/')), [moved.replaceAll('\\', '/')]);
+  assert.equal('rewritten' in settle, false);
 });
 
 test('finish stops a process a run spawned that is still alive, by its pid', { skip: process.platform === 'win32' && 'POSIX process groups and $! pids' }, async (t) => {

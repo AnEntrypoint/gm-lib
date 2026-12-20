@@ -2,8 +2,7 @@ const MANIFEST = '.manifest.json';
 const NAME = /^[A-Za-z0-9._-]{1,128}$/;
 const TEST_FILE = /\.test\.(m?js|cjs)$/;
 const FAILURE_CHARS = 4000;
-const IGNORE_LINE = 'work/ephemeral/';
-const ROOT_FROM_AREA = /(['"`])\.\.\/\.\.\/\.\.\//g;
+const IGNORE_LINE = '.gm-ephemeral-*/';
 
 const quoted = (text) => `'${String(text).replace(/'/g, "'\\''")}'`;
 
@@ -13,7 +12,7 @@ const topLevelResults = (output) => String(output).split('\n').flatMap((line) =>
 });
 
 export const createEphemeral = ({ host, workspace, id }) => {
-  const area = `${workspace}/work/ephemeral/${id}`;
+  const area = `${workspace}/.gm-ephemeral-${id}`;
   const manifestPath = `${area}/${MANIFEST}`;
   const exists = async (path) => (await host.fsOp({ op: 'exists', path })).exists;
   const manifest = async () => (await exists(manifestPath) ? JSON.parse((await host.fsOp({ op: 'read', path: manifestPath })).text) : { keep: {} });
@@ -79,28 +78,20 @@ export const createEphemeral = ({ host, workspace, id }) => {
     async settle() {
       const { keep } = await manifest();
       const moved = [];
-      const rewritten = [];
       const removed = [];
       for (const name of await assets()) {
         if (keep[name] && passing.has(name)) {
           const testDir = `${workspace}/test`;
           await host.fsOp({ op: 'mkdir', path: testDir, recursive: true });
           const target = (await exists(`${testDir}/${name}`)) ? `${testDir}/${id}-${name}` : `${testDir}/${name}`;
-          const { text } = await host.fsOp({ op: 'read', path: `${area}/${name}` });
-          const body = text.replace(ROOT_FROM_AREA, '$1../');
-          if (body === text) await host.fsOp({ op: 'rename', from: `${area}/${name}`, to: target });
-          else {
-            await host.fsOp({ op: 'write', path: target, content: body });
-            await host.fsOp({ op: 'remove', path: `${area}/${name}` });
-            rewritten.push(target);
-          }
+          await host.fsOp({ op: 'rename', from: `${area}/${name}`, to: target });
           moved.push(target);
         } else {
           await host.fsOp({ op: 'remove', path: `${area}/${name}` });
           removed.push(name);
         }
       }
-      return { moved, rewritten, removed };
+      return { moved, removed };
     },
     async dispose() {
       if ((await assets()).length > 0 || !(await exists(area))) return false;

@@ -75,10 +75,10 @@ test('the run area refuses a finish with an unmarked asset, tdd_clean removes it
   assert.match(notice, /unmarked asset scratch\.txt/);
   assert.equal(toolMessages(provider.requests[3].body)[1].content, '{"ok":true,"removed":["scratch.txt"]}');
   const [runId] = logOf(host).map((event) => event.run);
-  const area = join(root, 'work', 'ephemeral', runId);
+  const area = join(root, `.gm-ephemeral-${runId}`);
   assert.equal(existsSync(area), false);
   assert.equal(existsSync(join(root, 'test', 'acceptance.test.mjs')), true);
-  assert.match(readFileSync(join(root, '.gitignore'), 'utf8'), /^work\/ephemeral\/$/m);
+  assert.match(readFileSync(join(root, '.gitignore'), 'utf8'), /^\.gm-ephemeral-\*\/$/m);
 });
 
 test('tdd_add with a name outside the rule fails as EINVAL, not as an I/O error', async (t) => {
@@ -119,7 +119,7 @@ test('housekeeping removes an empty test area and logs it; the audit prompt is a
   await run.addAsset({ name: 'tmp.txt', body: 'x' });
   assert.deepEqual(await run.cleanAssets(), ['tmp.txt']);
   assert.equal(await run.housekeep(), true);
-  assert.equal(existsSync(join(root, 'work', 'ephemeral', 'run-house')), false);
+  assert.equal(existsSync(join(root, '.gm-ephemeral-run-house')), false);
   assert.deepEqual(logOf(host).map((event) => event.kind), ['begin', 'asset-begin', 'asset-add', 'asset-clean', 'housekeep']);
   assert.match(systemPromptFor({}), /Audit discipline/);
   assert.doesNotMatch(systemPromptFor({ auditor: false }), /Audit discipline/);
@@ -138,4 +138,17 @@ test('the run verbs answer ok: true with their fields, and a failing tdd_run ans
   assert.deepEqual(value.run, { ok: false, error: '1 of 1 test files failed: red.test.mjs' });
   assert.deepEqual(value.listed, { ok: true, rows: [{ id: 'row-1', text: 'prove it', done: false }] });
   assert.deepEqual(value.cleaned, { ok: true, removed: ['red.test.mjs'] });
+});
+
+test('a write inside the test area never needs the changed-file check, and a write outside it still does', async (t) => {
+  const { root, home } = sandbox(t);
+  const host = createNodeHost({ root, home });
+  const run = createRun({ host, id: 'run-area-write' });
+  await run.begin();
+  await run.addAsset({ name: 'a.test.mjs', body: "import test from 'node:test';\ntest('a', () => {});\n", keep: true });
+  run.observe('write_file', { path: '.gm-ephemeral-run-area-write/.manifest.json' });
+  run.observe('fs_write', { path: join(root, '.gm-ephemeral-run-area-write', 'a.test.mjs') });
+  assert.deepEqual(await run.beforeEnd(), '');
+  run.observe('edit_file', { path: 'src/x.js' });
+  assert.match(await run.beforeEnd(), /changed file not verified after its last write: src\/x\.js/);
 });
