@@ -182,3 +182,26 @@ test('stop ends a ticket whose shell is gone even while a process that escaped t
   const ended = await gate(root, env, ['wait', id, '--timeout', '5000']);
   assert.match(ended.stdout, /cancelled/);
 });
+
+test('a ticket on a git checkout keys its tree on the uncommitted changes too, so a pass on one edit is not CACHED for another', { skip: process.platform === 'win32' && 'git and bash quoting differ on the Windows runner' }, async (t) => {
+  const { root, env } = setup(t);
+  const git = (...args) => run('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: root, env });
+  writeFileSync(join(root, 'value.txt'), 'good\n');
+  await git('init', '-q');
+  await git('add', '-A');
+  await git('commit', '-qm', 'init');
+  const check = ['run', 'proj-check', '--', 'grep -q good value.txt && test ! -e extra.txt'];
+  assert.equal((await gate(root, env, check)).code, 0);
+  assert.match((await gate(root, env, check)).stdout, /^CACHED proj-check on [0-9a-f]+\n/);
+  writeFileSync(join(root, 'value.txt'), 'bad\n');
+  const edited = await gate(root, env, check);
+  assert.equal(edited.code, 1);
+  assert.doesNotMatch(edited.stdout, /CACHED/);
+  writeFileSync(join(root, 'value.txt'), 'good\n');
+  writeFileSync(join(root, 'extra.txt'), 'new file\n');
+  const added = await gate(root, env, check);
+  assert.equal(added.code, 1);
+  assert.doesNotMatch(added.stdout, /CACHED/);
+  rmSync(join(root, 'extra.txt'));
+  assert.match((await gate(root, env, check)).stdout, /^CACHED proj-check on [0-9a-f]+\n/);
+});

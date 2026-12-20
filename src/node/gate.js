@@ -11,12 +11,22 @@ const FINAL = ['passed', 'failed', 'cancelled'];
 const BIN = fileURLToPath(new URL('../../bin/gm.js', import.meta.url));
 
 const partOf = (label) => label.replace(/-/g, '_').toUpperCase();
+const passedKey = (label, tree) => `${label} on ${tree}`;
 const projectOf = (root) => basename(resolve(root)).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'root';
+
+const git = (root, args, options = {}) => spawnSync('git', args, { cwd: root, encoding: 'latin1', windowsHide: true, maxBuffer: 1024 * 1024 * 1024, ...options });
 
 const treeOf = (root, given) => {
   if (given) return given;
-  const result = spawnSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, encoding: 'utf8', windowsHide: true });
-  return result.status === 0 ? result.stdout.trim() : 'untracked';
+  const head = git(root, ['rev-parse', '--short', 'HEAD']);
+  if (head.status !== 0) return 'untracked';
+  const status = git(root, ['status', '--porcelain', '-z', '--untracked-files=all']);
+  if (status.status !== 0 || status.stdout === '') return head.stdout.trim();
+  const diff = git(root, ['diff', 'HEAD', '--binary', '--no-ext-diff', '--no-textconv', '--no-color']);
+  const untracked = status.stdout.split('\0').filter((entry) => entry.startsWith('?? ')).map((entry) => entry.slice(3));
+  const hashes = untracked.length > 0 ? git(root, ['hash-object', '--', ...untracked]).stdout : '';
+  const digest = git(root, ['hash-object', '--stdin'], { input: `${diff.stdout}\0${untracked.join('\0')}\0${hashes}` });
+  return digest.status === 0 ? `${head.stdout.trim()}+${digest.stdout.trim().slice(0, 10)}` : 'untracked';
 };
 
 export const createGate = ({ root, home, env = process.env, out = (text) => process.stdout.write(text) }) => {
@@ -97,7 +107,7 @@ export const createGate = ({ root, home, env = process.env, out = (text) => proc
     const finished = { ...running, status, exitCode: code, endedAt: new Date().toISOString(), childPid: undefined };
     writeTicket(finished);
     appendFileSync(historyPath, `${JSON.stringify(finished)}\n`);
-    if (status === 'passed') await withLock(passedPath, () => writeJson(passedPath, { ...passedTable(), [`${ticket.label}@${ticket.tree}`]: true }));
+    if (status === 'passed') await withLock(passedPath, () => writeJson(passedPath, { ...passedTable(), [passedKey(ticket.label, ticket.tree)]: true }));
     rmSync(slot, { force: true });
     sink(`${partOf(ticket.label)}_DONE ${code}\n`);
     return finished;
@@ -109,7 +119,7 @@ export const createGate = ({ root, home, env = process.env, out = (text) => proc
       checkLabel(label);
       if (typeof command !== 'string' || command.trim() === '') throw Object.assign(new Error('a command is required after --'), { usage: true });
       const tree = treeOf(root, given);
-      if (!force && passedTable()[`${label}@${tree}`]) {
+      if (!force && passedTable()[passedKey(label, tree)]) {
         sink(`CACHED ${label} on ${tree}\n${partOf(label)}_DONE 0\n`);
         return { status: 'cached', exitCode: 0 };
       }
