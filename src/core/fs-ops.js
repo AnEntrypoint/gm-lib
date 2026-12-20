@@ -30,7 +30,7 @@ const specialEntry = (entry) => Boolean(entry.isFIFO?.() || entry.isSocket?.() |
 const kindOf = (info) => (info.isDirectory() ? 'directory' : info.isSymbolicLink?.() ? 'symlink' : info.isFile?.() === false ? 'other' : 'file');
 
 export const createFsOps = (fs, { root = WORKSPACE, path: pathApi = posix } = {}) => {
-  const resolve = (path) => pathApi.resolve(root, String(path ?? ''));
+  const resolve = (path) => pathApi.resolve(root, pathApi.sep === '\\' ? String(path ?? '').replace(/^\/(?=[A-Za-z]:[\\/])/, '') : String(path ?? ''));
   const { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } = fs;
   const bytesOf = (target) => {
     const data = readFileSync(target);

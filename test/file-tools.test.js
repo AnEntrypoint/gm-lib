@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as nodePath from 'node:path';
 import { join } from 'node:path';
-import { createFileTools } from '../src/core/file-tools.js';
+import { absolutePath, createFileTools, shownPath } from '../src/core/file-tools.js';
 import { createFsOps } from '../src/core/fs-ops.js';
 import { createUndo } from '../src/core/undo.js';
 
@@ -86,4 +86,21 @@ test('a cut line ends with the continuation note column_offset describes, and th
   const [, line, column] = /\(line truncated; pass start_line=(\d+), column_offset=(\d+) to continue it\)/.exec(first);
   const rest = await tools.read_file.execute({ path: 'long.txt', start_line: Number(line), column_offset: Number(column), force: true }, {});
   assert.match(rest, /\n1\ta{1000}b\n/);
+});
+
+test('a Windows workspace shows paths relative to its drive root and resolves them back to that drive', async () => {
+  const root = 'C:\\Users\\dev\\proj';
+  const inside = absolutePath('src\\a.js', root);
+  assert.equal(inside, '/C:/Users/dev/proj/src\\a.js');
+  assert.equal(shownPath(absolutePath('p.json', root), root), 'p.json');
+  assert.equal(shownPath(absolutePath('C:\\Users\\dev\\proj\\q\\r.txt', root), root), 'q/r.txt');
+  assert.equal(shownPath(`${root}/AGENTS.md`, root), 'AGENTS.md');
+  assert.equal(shownPath(absolutePath('.', root), root), '.');
+  assert.equal(shownPath('D:\\other\\f.txt', root), 'D:\\other\\f.txt');
+  assert.equal(shownPath(absolutePath('a/b'), undefined), 'a/b');
+  const seen = [];
+  const fs = { statSync: (target) => { seen.push(target); return undefined; } };
+  await createFsOps(fs, { root, path: nodePath.win32 })({ op: 'stat', path: absolutePath('p.json', root) });
+  await createFsOps(fs, { root: '/home/dev', path: nodePath.posix })({ op: 'stat', path: '/C:/x' });
+  assert.deepEqual(seen, ['C:\\Users\\dev\\proj\\p.json', '/C:/x']);
 });

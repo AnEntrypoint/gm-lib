@@ -32,14 +32,22 @@ export const normalizePath = (path) => {
   return `/${out.join('/')}`;
 };
 
+const DRIVE = /^[A-Za-z]:[\\/]/;
+
+const toolRoot = (root) => DRIVE.test(root) ? normalizePath(root.replaceAll('\\', '/')) : root;
+
 export const absolutePath = (path, root = WORKSPACE) => {
   const text = String(path ?? '').trim();
-  return normalizePath(text.startsWith('/') ? text : `${root}/${text}`);
+  const base = toolRoot(root);
+  if (base !== root && DRIVE.test(text)) return normalizePath(text.replaceAll('\\', '/'));
+  return normalizePath(text.startsWith('/') ? text : `${base}/${text}`);
 };
 
 export const shownPath = (absolute, root = WORKSPACE) => {
-  if (absolute === root) return '.';
-  return absolute.startsWith(`${root}/`) ? absolute.slice(root.length + 1) : absolute;
+  const base = toolRoot(root);
+  const path = base !== root && DRIVE.test(absolute) ? normalizePath(absolute.replaceAll('\\', '/')) : absolute;
+  if (path === base) return '.';
+  return path.startsWith(`${base}/`) ? path.slice(base.length + 1) : absolute;
 };
 
 export const pathsFor = (root = WORKSPACE) => ({ absolutePath: (path) => absolutePath(path, root), shownPath: (absolute) => shownPath(absolute, root) });

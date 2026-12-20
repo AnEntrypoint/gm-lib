@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,7 +12,7 @@ const BIN = fileURLToPath(new URL('../../bin/gm.js', import.meta.url));
 
 const partOf = (label) => label.replace(/-/g, '_').toUpperCase();
 const WAIT_OUTPUT_BYTES = 64 * 1024;
-const passedKey = (ticket) => `${ticket.label} on ${ticket.tree} #${createHash('sha256').update(`${ticket.root}\0${ticket.command}`).digest('hex').slice(0, 16)}`;
+const passedKey = (ticket) => `${ticket.label} on ${ticket.tree} ${JSON.stringify([ticket.root, ticket.command])}`;
 const shellWord = (word) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, "'\\''")}'`);
 export const commandOf = (words) => (words.length === 1 ? words[0] : words.map(shellWord).join(' '));
 const projectOf = (root) => basename(resolve(root)).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'root';
