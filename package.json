@@ -35,7 +35,7 @@
   "repository": "https://github.com/AnEntrypoint/gm-lib.git",
   "license": "MIT",
   "devDependencies": {
-    "acorn": "^8.19.0"
+    "acorn": "^8.19.2"
   },
   "sideEffects": [
     "./src/node/run-code.js"
