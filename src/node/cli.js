@@ -20,6 +20,7 @@ export const USAGE = `usage: gm [options] [prompt]
        gm check                show the provider, model and tools
        gm mcp                  serve run_code and finish over stdio as a standard MCP server
        gm superagent <verb>    dispatch peers: list, start, status, resume, instruct, journal, stop, cycle, decisions, house, watch
+       gm desktop <op>         see and operate the graphical programs of this computer through Freefall: observe, act, run_task, task_status, tasks, stop, set_mode
        gm events watch [--once]  wake saved sessions when their schedules and event subscriptions fire; --once runs what is due and exits
 
 options:
@@ -42,12 +43,12 @@ options:
 const VALUED = { '-p': 'print', '--print': 'print', '-r': 'resume', '--resume': 'resume', '-m': 'model', '--model': 'model', '--base-url': 'baseUrl', '--env-file': 'envFile', '--cwd': 'cwd', '--permission-mode': 'permissionMode', '--surface': 'surface', '--verification': 'verification', '--session': 'sessionId', '--scope': 'scope' };
 const FLAGS = { '--once': 'once', '-c': 'continue', '--continue': 'continue', '--trace': 'trace', '-v': 'version', '--version': 'version', '-h': 'help', '--help': 'help' };
 
-export const parseArgs = (argv) => {
+export const parseArgs = (argv, { valued = VALUED, flags = FLAGS, usage = USAGE } = {}) => {
   const options = { words: [] };
   for (let at = 0; at < argv.length; at++) {
     const arg = argv[at];
     const [name, inline] = arg.startsWith('--') && arg.includes('=') ? [arg.slice(0, arg.indexOf('=')), arg.slice(arg.indexOf('=') + 1)] : [arg, undefined];
-    if (VALUED[name]) {
+    if (valued[name]) {
       const value = inline ?? argv[at + 1];
       if (inline === undefined) at += 1;
       if (name === '-p' || name === '--print') {
@@ -56,10 +57,10 @@ export const parseArgs = (argv) => {
         else if (value !== undefined) at -= 1;
         continue;
       }
-      if (value === undefined) throw new Error(`gm: ${name} needs a value\n${USAGE}`);
-      options[VALUED[name]] = value;
-    } else if (FLAGS[name]) options[FLAGS[name]] = true;
-    else if (arg.startsWith('-') && arg !== '-') throw new Error(`gm: unknown option '${arg}'\n${USAGE}`);
+      if (value === undefined) throw new Error(`gm: ${name} needs a value\n${usage}`);
+      options[valued[name]] = value;
+    } else if (flags[name]) options[flags[name]] = true;
+    else if (arg.startsWith('-') && arg !== '-') throw new Error(`gm: unknown option '${arg}'\n${usage}`);
     else options.words.push(arg);
   }
   return options;
@@ -75,6 +76,7 @@ const readStdin = async (stdin) => {
 export const main = async (argv = process.argv.slice(2), { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr, env = process.env } = {}) => {
   if (argv[0] === 'gate') return (await import('./gate.js')).runGateCommand(argv.slice(1), { root: process.cwd(), home: homedir(), env, stdout, stderr });
   if (argv[0] === 'mcp') return (await import('./mcp.js')).runMcpServer({ root: process.cwd(), home: homedir(), env, input: stdin, output: stdout });
+  if (argv[0] === 'desktop') return (await import('./desktop.js')).runDesktopCommand(argv.slice(1), { env, home: homedir(), stdout, stderr });
   if (argv[0] === 'superagent') return runSuperagentCommand(argv.slice(1), { root: process.cwd(), home: homedir(), env, stdout, stderr });
   let options;
   try {
@@ -108,8 +110,8 @@ export const main = async (argv = process.argv.slice(2), { stdin = process.stdin
     return 2;
   }
   const hostRoot = options.cwd ?? process.cwd();
-  const hostOptions = { root: hostRoot, env, superagentTools: () => createSuperagentTools(createSuperagent({ root: hostRoot, home: homedir(), env: peerEnvironment(env, options) })), ...(options.surface ? { surface: options.surface } : {}), ...(options.verification ? { verification: options.verification } : {}), scope: options.scope ?? 'superagent' };
   const settings = loadNodeSettings({ env, envFile: options.envFile ?? env.GM_ENV_FILE, overrides: { ...(options.model ? { GM_MODEL: options.model } : {}), ...(options.baseUrl ? { GM_BASE_URL: options.baseUrl } : {}) } });
+  const hostOptions = { root: hostRoot, env, settings, superagentTools: () => createSuperagentTools(createSuperagent({ root: hostRoot, home: homedir(), env: peerEnvironment(env, options) })), ...(options.surface ? { surface: options.surface } : {}), ...(options.verification ? { verification: options.verification } : {}), scope: options.scope ?? 'superagent' };
   const resume = options.continue ? 'latest' : options.resume ?? null;
   const root = options.cwd ?? process.cwd();
   const [command] = options.words;

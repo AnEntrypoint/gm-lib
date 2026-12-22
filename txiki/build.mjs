@@ -21,6 +21,7 @@ const BUILTINS = {
   readline: 'readline.js',
   module: 'module.js',
   http: 'http.js',
+  net: 'net.js',
   events: 'events.js',
   buffer: 'buffer.js',
 };

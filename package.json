@@ -10,6 +10,7 @@
     ".": "./src/index.js",
     "./node": "./src/node/index.js",
     "./node/subprocess": "./src/node/subprocess.js",
+    "./node/freefall": "./src/node/freefall.js",
     "./testing": "./src/testing/fake-provider.js",
     "./schema": "./src/core/schema-entry.js",
     "./env": "./src/core/env.js",

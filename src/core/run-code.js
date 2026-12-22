@@ -2,6 +2,7 @@ import { decodeArgs, failure } from './tool-args.js';
 import { consoleSink, plainValue, verbScope } from './code-source.js';
 import { verifyClaim } from './verify.js';
 
+const MAX_PICTURES = 4;
 const BATCH_NOTICE = 'Three run_code bodies in a row each made one verb call; put a step\'s independent calls in one body, for example with Promise.all.';
 const ALIASES = { run_shell: 'Bash', grep: 'grep_files', find: 'glob_files', fetch: 'FetchURL' };
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
@@ -197,13 +198,17 @@ export const createRunCodeTool = (host, siblings, { hostVerbs = HOST_VERBS.map((
       const tools = new Map(toolList().map((tool) => [tool.name, tool]));
       const allowed = new Set(visibleHost().map((verb) => verb.name));
       const started = performance.now();
+      const pictures = [];
       let calls = 0;
       let remaining = () => (deadline === null ? Infinity : deadline - (performance.now() - started));
       const callTool = async (tool, args) => {
         if (remaining() <= 0) throw new Error('the body passed its JavaScript deadline before this call');
         let arguments_ = args ?? {};
         if (tool.name === 'Bash' && arguments_ && typeof arguments_ === 'object' && (Number.isInteger(arguments_.timeout) || (deadline !== null && arguments_.timeout === undefined))) arguments_ = { ...arguments_, timeout: Math.max(1, Math.min(arguments_.timeout ?? Infinity, Math.ceil(remaining() / 1000))) };
-        return textOfResult(await tool.execute(arguments_, context));
+        const value = await tool.execute(arguments_, context);
+        if (value?.type !== 'gm.tool-content') return textOfResult(value);
+        pictures.push(...value.blocks.filter((block) => block.type === 'image'));
+        return value.blocks.filter((block) => block.type === 'text').map((block) => block.text).join('\n');
       };
       const verbs = (args) => {
         if (args && args.names) return names();
@@ -276,7 +281,10 @@ export const createRunCodeTool = (host, siblings, { hostVerbs = HOST_VERBS.map((
       const extra = { ...(outcome.console ? { console: outcome.console } : {}), ...(outcome.console_dropped ? { console_dropped: outcome.console_dropped } : {}) };
       if (!outcome.ok) failure(JSON.stringify({ error: outcome.error, ...extra }));
       if (outcome.ok && consecutiveSingle >= 3) extra.notice = BATCH_NOTICE;
-      return Object.keys(extra).length === 0 ? JSON.stringify(outcome.value ?? null) : JSON.stringify({ value: outcome.value ?? null, ...extra });
+      const dropped = pictures.length - MAX_PICTURES;
+      if (dropped > 0) extra.pictures_dropped = dropped;
+      const text = Object.keys(extra).length === 0 ? JSON.stringify(outcome.value ?? null) : JSON.stringify({ value: outcome.value ?? null, ...extra });
+      return pictures.length === 0 ? text : { type: 'gm.tool-content', blocks: [{ type: 'text', text }, ...pictures.slice(-MAX_PICTURES)] };
     },
   };
 };

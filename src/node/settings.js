@@ -22,7 +22,8 @@ export const loadNodeSettings = ({ env = process.env, envFile = env.GM_ENV_FILE,
   const file = envFile ? readEnvFile(envFile) : {};
   const pick = (...names) => names.map((name) => overrides[name] ?? env[name] ?? file[name]).find((value) => typeof value === 'string' && value !== '');
   const baseUrl = pick('GM_BASE_URL') ?? OPENROUTER_BASE_URL;
-  return gmSettings({
+  const desktopModel = pick('GM_DESKTOP_MODEL');
+  return { ...(desktopModel ? { desktopModel } : {}), ...gmSettings({
     apiKey: pick('GM_API_KEY', 'OPENROUTER_API_KEY', 'OPENROUTER_KEY') ?? '',
     model: pick('GM_MODEL') ?? 'auto',
     baseUrl,
@@ -31,7 +32,7 @@ export const loadNodeSettings = ({ env = process.env, envFile = env.GM_ENV_FILE,
     effort: pick('GM_EFFORT') ?? '',
     maxTokens: pick('GM_MAX_TOKENS'),
     fallbackModels: pick('GM_FALLBACK_MODELS') ?? '',
-  });
+  }) };
 };
 
 export const peerEnvironment = (env, { envFile, model, baseUrl } = {}, cwd = process.cwd()) => ({

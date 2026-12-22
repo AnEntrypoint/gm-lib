@@ -44,6 +44,7 @@ OpenRouter is the default. Any OpenAI-compatible endpoint (`/chat/completions` w
 | `GM_MODEL` (or `-m`) | the model id as the provider spells it; `auto` needs a `/models` list |
 | `GM_PROVIDER` | the name errors and `gm check` show; defaults to the base URL's host (`openrouter` for OpenRouter) |
 | `GM_PROTOCOL` | `openai-chat-completions` (default) or `anthropic-messages` |
+| `GM_DESKTOP_MODEL` | the model Freefall plans [whole desktop tasks](#graphical-programs) with, when gm starts it; `GM_MODEL` when unset |
 | `GM_EFFORT` | `low`, `medium`, `high` or `xhigh`, sent as `reasoning_effort`; unset sends none |
 | `GM_MAX_TOKENS` | the most tokens one reply may use, reasoning included, sent as `max_tokens` with either protocol; default 16384. A provider that caps a model lower answers HTTP 400, and the error says to set this |
 
@@ -82,6 +83,24 @@ Every request streams (`stream: true`), so a model that only answers streamed re
 
 - `gm gate run <label> -- <command>` runs a command as a ticket. The label starts with the project's folder name. A label that already passed with the same command, in the same project folder, on the same tree (the commit plus any uncommitted or untracked changes) prints `CACHED` and runs nothing; outside git, with no `--tree`, nothing is cached. `--detach`, `gm gate wait` (which prints the ticket's output, then `<id> <status> <exit>`), `gm gate stop`, `gm gate list` and `gm gate history` (both with a header line and each ticket's id) manage tickets, foreground or detached; `gm gate --help` prints the usage, and `GM_GATE_SLOTS` bounds how many run at once.
 - `gm superagent` dispatches peer folders, each with its own saved session: `start`, `instruct`, `status`, `journal`, `stop`, `cycle`, `watch`, `house`. A peer whose saved session is missing is refused, never restarted fresh. The root agent (`gm`, `gm -p`, the default `--scope superagent`) is offered seven tools, `list_projects`, `start`, `status`, `instruct`, `journal`, `stop` and `cycle`, and no shell or file tool: it does every file, git and gate step through a peer, and its rules and environment prompt say so. Instructs to different peers in one step run at the same time.
+
+## Graphical programs
+
+`desktop` is a `run_code` verb that sees and operates the graphical programs of the computer through [Freefall](https://github.com/walidboulanouar/freefall), an open-source program for macOS, Windows and Linux that checks every action and asks the user before it sends, deletes or pays.
+
+```js
+await desktop({ op: 'observe' });                                      // the size and mode of the screen; the model gets the picture
+await desktop({ op: 'act', lines: ['click 412 88', 'type "hello"'] });  // what became of each line, and the new picture
+await desktop({ op: 'run_task', text: 'close the update window' });    // Freefall's own model does it
+```
+
+Each answer is JSON text, so a body that uses it calls `JSON.parse`. The other ops are `task_status`, `tasks`, `stop` and `set_mode`. Any agent with a shell has the same as commands: `gm desktop observe` writes the picture to a file and prints its place and size, `gm desktop act 'click 412 88'` runs lines, and `gm desktop` alone lists the rest. `gm mcp` returns the picture as MCP image content.
+
+The Freefall app that is open is used as it is, with its own model, mode and safety settings. When nothing answers, gm runs `freefall serve` from PATH and waits up to 120 s for it and an app to connect. The brain it starts plans whole tasks with gm's model: set `GM_DESKTOP_MODEL` to use another model of the same provider, one that can see pictures. The key is only in the environment of that program, and its output is in `~/.gm/freefall-<port>.log`. `FREEFALL_PORT` names another port than 8765. With the model `auto`, Freefall uses its own model settings.
+
+The screen goes to the model of the session, and for `run_task` to the model of Freefall. A model that takes no pictures is told that one was left out; it can still use `run_task`.
+
+`gm-lib/node/freefall` exports the client for other programs: `createFreefall({ home, port, start, startMs, clientMs })` returns `call(op, args, { signal })`, and `runDesktop(call, input, { signal, waitMs })` runs one op of the tool.
 
 ## Using it from Node
 

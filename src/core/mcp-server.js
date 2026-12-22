@@ -4,7 +4,8 @@ const NONE = { type: 'object', properties: {}, additionalProperties: false };
 
 const reply = (id, result) => ({ jsonrpc: '2.0', id, result });
 const fault = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
-const text = (value, isError = false) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }], ...(isError ? { isError: true } : {}) });
+const blockOf = (block) => (block.type === 'image' ? { type: 'image', data: block.data, mimeType: block.mediaType } : { type: 'text', text: block.text });
+const text = (value, isError = false) => ({ content: value?.type === 'gm.tool-content' ? value.blocks.map(blockOf) : [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }], ...(isError ? { isError: true } : {}) });
 
 export const mcpServer = ({ info, tools, protocolVersion = '2024-11-05' }) => {
   const list = Object.entries(tools).map(([name, { description, input = NONE }]) => ({ name, description, inputSchema: input }));

@@ -123,13 +123,25 @@ const argumentsOf = (text) => {
 
 const replayedInput = (input) => (input?.__invalid !== undefined ? {} : input ?? {});
 
-const chatContent = (content) => (typeof content === 'string' ? content : content.map((block) => (block.type === 'image' ? { type: 'image_url', image_url: { url: `data:${block.mediaType};base64,${block.data}` } } : { type: 'text', text: block.text })));
+const PICTURE_LEFT_OUT = '[a picture was left out: this model takes no pictures]';
+const PICTURE_REFUSED = /image|vision|multi-?modal|modalit/i;
+const blindModels = new Set();
+
+const picturesOf = (content) => (typeof content === 'string' ? [] : content.filter((block) => block.type === 'image'));
+const textOf = (content) => (typeof content === 'string' ? content : content.filter((block) => block.type === 'text').map((block) => block.text).join('\n'));
+const withoutPictures = (messages) => messages.map((message) => (message.role === 'tool' && picturesOf(message.content).length ? { ...message, content: message.content.map((block) => (block.type === 'image' ? { type: 'text', text: PICTURE_LEFT_OUT } : block)) } : message));
 
 const anthropicContent = (content) => (typeof content === 'string' ? content : content.map((block) => (block.type === 'image' ? { type: 'image', source: { type: 'base64', media_type: block.mediaType, data: block.data } } : { type: 'text', text: block.text })));
 
 const chatMessages = (system, messages, bare) => {
   const out = system ? [{ role: 'system', content: system }] : [];
+  let pictures = [];
+  const show = () => {
+    if (pictures.length) out.push({ role: 'user', content: [{ type: 'text', text: 'The pictures of the tool results above:' }, ...pictures.map((block) => ({ type: 'image_url', image_url: { url: `data:${block.mediaType};base64,${block.data}` } }))] });
+    pictures = [];
+  };
   for (const message of messages) {
+    if (message.role !== 'tool') show();
     if (message.role === 'user') out.push({ role: 'user', content: message.content });
     else if (message.role === 'assistant') {
       const calls = message.toolCalls ?? [];
@@ -139,8 +151,12 @@ const chatMessages = (system, messages, bare) => {
         ...(message.reasoning ? { reasoning_content: message.reasoning } : {}),
         ...(calls.length ? { tool_calls: calls.map((call) => ({ id: portableId(call.id), type: 'function', function: { name: call.name, arguments: JSON.stringify(bare.has(call.name) ? { reason: BARE_REASON } : replayedInput(call.input)) } })) } : {}),
       });
-    } else out.push({ role: 'tool', tool_call_id: portableId(message.id), content: chatContent(message.content) });
+    } else {
+      out.push({ role: 'tool', tool_call_id: portableId(message.id), content: textOf(message.content) });
+      pictures.push(...picturesOf(message.content));
+    }
   }
+  show();
   return out;
 };
 
@@ -484,7 +500,10 @@ const rankedModels = (options) => {
 };
 
 const attemptModel = async ({ provider, apiKey, system, messages, tools, effort, transport, signal, onDelta, onEvent }) => {
-  const body = JSON.stringify(requestBody({ provider, system, messages, tools, effort }));
+  const modelKey = `${provider.endpoint}|${provider.model}`;
+  const seen = messages.some((message) => message.role === 'tool' && picturesOf(message.content).length > 0);
+  const encode = () => JSON.stringify(requestBody({ provider, system, messages: blindModels.has(modelKey) ? withoutPictures(messages) : messages, tools, effort }));
+  let body = encode();
   let failure = null;
   const retry = retryOf(provider);
   for (let attempt = 1; attempt <= retry.attempts; attempt++) {
@@ -519,6 +538,12 @@ const attemptModel = async ({ provider, apiKey, system, messages, tools, effort,
       const message = plainDetail(detail).slice(0, 400);
       failure = new Error(`${provider.name} answered HTTP ${response.status}${message ? `: ${message}` : ''}${statusHint(response.status, provider, detail)}`);
       failure.status = response.status;
+      if (seen && !blindModels.has(modelKey) && [400, 404, 415, 422].includes(response.status) && PICTURE_REFUSED.test(message)) {
+        blindModels.add(modelKey);
+        body = encode();
+        attempt -= 1;
+        continue;
+      }
       if (!isRetryableStatus(response.status) && !keyRefused(response.status, detail) && !MALFORMED_CALL.test(message)) throw failure;
       if (keyRefused(response.status, detail)) return { failure, retryable: true };
       if (attempt < retry.attempts) {

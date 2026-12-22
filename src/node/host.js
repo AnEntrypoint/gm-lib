@@ -4,7 +4,9 @@ import { availableParallelism, homedir, platform, release, tmpdir } from 'node:o
 import * as nodePath from 'node:path';
 import { delimiter, join, resolve } from 'node:path';
 import { createFsOps } from '../core/fs-ops.js';
+import { createNodeDesktop } from './freefall.js';
 import { createNodeRunCode } from './run-code.js';
+import { loadNodeSettings } from './settings.js';
 import { withLock } from './state.js';
 import { boundedText, spawnSubprocess } from './subprocess.js';
 
@@ -115,7 +117,7 @@ export const createNodeBash = ({ root, shell = 'bash', env = process.env, scrubE
   return { bash, cancelBash, stopOrphans };
 };
 
-export const createNodeHost = ({ root = process.cwd(), home = homedir(), shell = 'bash', ask, sessionDir, env = process.env, scrubEnv = true, version = 'gm (gm-lib, node)', environmentPrompt, fetch, ...overrides } = {}) => {
+export const createNodeHost = ({ root = process.cwd(), home = homedir(), shell = 'bash', ask, sessionDir, env = process.env, scrubEnv = true, version = 'gm (gm-lib, node)', environmentPrompt, fetch, settings = null, ...overrides } = {}) => {
   const workspace = resolve(root);
   const { bash, cancelBash, stopOrphans } = createNodeBash({ root: workspace, shell, env, scrubEnv });
   const runtime = nodeRuntime(workspace, shell);
@@ -135,6 +137,7 @@ export const createNodeHost = ({ root = process.cwd(), home = homedir(), shell =
     stopOrphans,
     runCode: createNodeRunCode(workspace),
     ask,
+    desktop: createNodeDesktop({ home, env, settings: () => settings ?? loadNodeSettings({ env }) }),
     localState: () => ({ run: { cwd: workspace } }),
     ...(fetch ? { fetch } : {}),
     ...overrides,
