@@ -2,7 +2,7 @@ import { defineTool } from './common.js';
 
 export const DESKTOP_MODES = ['dry-run', 'background', 'guide', 'drive'];
 
-const DESCRIPTION = `See and operate the graphical programs of this computer through Freefall.
+const DESCRIPTION = `See and operate the graphical programs of this computer through Freefall. Each answer is JSON text.
 op observe answers with a picture of the screen. op act runs \`lines\` in order and answers with the picture a second later; end with a wait line when a program is slow to redraw. Coordinates are pixels of the newest picture, 0 0 at its top left; its width and height are in the answer. One command per line:
 click X Y [left|right|middle] [x2]; move X Y; drag X1 Y1 X2 Y2; scroll X Y DX DY (DY above 0 scrolls down); type "text" (\\n for a new line); press KEY[+KEY], for example press ctrl+s; hold KEY and release KEY; hold mouse and release mouse; wait MS; open "Name" (a program, folder or address); copy X Y W H (that part of the screen to the clipboard).
 Send only the next few lines you are sure of, and click a field before you type into it. The answer lists the lines with what became of each.
