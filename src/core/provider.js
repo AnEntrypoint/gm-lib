@@ -51,6 +51,8 @@ export const gmSettings = (value = {}) => {
   };
 };
 
+const THIS_COMPUTER = /^(?:(?:.+\.)?localhost|127(?:\.\d{1,3}){3}|\[::1\]|host\.(?:docker\.|containers\.)?internal)$/;
+
 export const resolveProvider = (settings = gmSettings()) => {
   const missing = [['Base URL', settings.baseUrl], ['model', settings.model]].filter(([, value]) => !value).map(([label]) => label);
   if (missing.length) throw new Error(`gm is not configured: set the ${missing.join(' and ')} of your provider, and an API key if it needs one`);
@@ -63,7 +65,7 @@ export const resolveProvider = (settings = gmSettings()) => {
   } catch {
     throw new Error('gm: the provider baseUrl must be an absolute URL');
   }
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) throw new Error('gm: the provider baseUrl must use https, or http on localhost');
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && THIS_COMPUTER.test(url.hostname))) throw new Error('gm: the provider baseUrl must use https, or http on this computer (localhost, host.internal)');
   let maxTokens;
   if (settings.maxTokens !== undefined) {
     maxTokens = typeof settings.maxTokens === 'string' && /^\d+$/.test(settings.maxTokens.trim()) ? Number(settings.maxTokens.trim()) : settings.maxTokens;
