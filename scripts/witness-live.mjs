@@ -56,7 +56,7 @@ const witnessTui = async () => {
       proc.stdout.on('data', (chunk) => {
         screen += chunk;
         const plain = stripAnsi(screen);
-        if (stage === 0 && plain.includes('session ')) {
+        if (stage === 0 && /\bsession[\s_]/.test(plain)) {
           stage = 1;
           proc.stdin.write(`${PROMPT}\r`);
         } else if (stage === 1 && existsSync(join(dir, 'out.txt')) && /Write|Wrote|write_file|out\.txt/.test(plain) && /\n┃ /.test(plain.slice(plain.lastIndexOf('out.txt')))) {

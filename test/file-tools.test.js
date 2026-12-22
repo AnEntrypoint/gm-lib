@@ -30,6 +30,18 @@ test('a named pipe in the workspace is refused or skipped instead of blocking th
   assert.deepEqual(host.fsOp({ op: 'walk', path: dir }).files, ['a.txt']);
 });
 
+test('walk names a closed folder without its content and gives the size and time of each file', (t) => {
+  const { dir, host } = workspace(t);
+  nodeFs.mkdirSync(join(dir, 'node_modules', 'pkg'), { recursive: true });
+  nodeFs.mkdirSync(join(dir, 'src'));
+  writeFileSync(join(dir, 'node_modules', 'pkg', 'index.js'), 'x');
+  writeFileSync(join(dir, 'src', 'a.js'), 'hello');
+  const { files, dirs, stats } = host.fsOp({ op: 'walk', path: dir, includeIgnored: true, includeDirs: true, includeStats: true, closed: ['node_modules'] });
+  assert.deepEqual([files, dirs], [[join('src', 'a.js')], ['node_modules', 'src']]);
+  assert.deepEqual(stats, [[5, nodeFs.statSync(join(dir, 'src', 'a.js')).mtimeMs]]);
+  assert.equal('stats' in host.fsOp({ op: 'walk', path: dir }), false);
+});
+
 test('edit_file matches a multi-line old_string in a CRLF file and keeps the file CRLF', async (t) => {
   const { dir, tools } = workspace(t);
   writeFileSync(join(dir, 'crlf.txt'), 'one\r\ntwo\r\nthree\r\n');

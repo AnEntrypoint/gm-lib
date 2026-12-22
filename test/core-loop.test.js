@@ -70,7 +70,7 @@ test('the system prompt carries the environment, the runtime context and the pro
   assert.match(system.content, /a Node CLI/);
   assert.match(system.content, /project rule: use tabs/);
   assert.ok(system.content.includes(`workspace_root: ${root}`));
-  assert.doesNotMatch(system.content, /just-bash|emscripten/);
+  assert.doesNotMatch(system.content, /a browser page/);
 });
 
 test('ask mode asks before a write and a refusal leaves the file untouched', async (t) => {
