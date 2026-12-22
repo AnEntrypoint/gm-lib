@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { startProviderServer } from '../src/testing/fake-provider.js';
+import { JPEG, SCREEN, WINDOWS, brain, homeOf } from './support/freefall.js';
 
 const run = promisify(execFile);
 const TJS = process.env.GM_TJS;
@@ -178,6 +179,35 @@ test('run_code bodies import node built-ins, require them, and a Bash timeout ki
   } finally {
     await server.close();
   }
+});
+
+test('gm desktop talks to the control channel of Freefall and stops on an interrupt', options, async (t) => {
+  const home = homeOf(t);
+  assert.deepEqual(await gm(['desktop', 'stop'], home), { code: 1, stdout: '', stderr: 'gm desktop: Freefall is not running\n' });
+  const large = Buffer.concat([Buffer.from(JPEG, 'base64'), Buffer.alloc(1_000_000, 7)]);
+  let waiting;
+  const waits = new Promise((resolve) => {
+    waiting = resolve;
+  });
+  const calls = await brain(t, home, {
+    observe: () => ({ value: { ...SCREEN.observe().value, jpeg: large.toString('base64') } }),
+    act: ({ lines }) => ({ value: lines.map((line) => `${line} (ok)`) }),
+    task_status: () => {
+      waiting();
+      return new Promise(() => {});
+    },
+  });
+  const { stdout } = await gm(['desktop', 'act', 'click 40 60', 'type "hi"', '--image=shot.jpg'], home);
+  const answer = JSON.parse(stdout);
+  assert.deepEqual([answer.lines, answer.width, answer.height], [['click 40 60 (ok)', 'type "hi" (ok)'], 800, 600]);
+  assert.ok(large.equals(readFileSync(answer.image)));
+  assert.deepEqual(calls.map((call) => call.op), ['act', 'observe']);
+  if (WINDOWS) return;
+  const child = spawn(binary, ['desktop', 'task_status', '7'], { cwd: home, env: { PATH: process.env.PATH, HOME: home }, stdio: 'ignore' });
+  const ended = new Promise((resolve) => child.once('exit', resolve));
+  await waits;
+  child.kill('SIGINT');
+  assert.equal(await ended, 130);
 });
 
 const hasScript = process.platform === 'linux' && spawnSync('script', ['--version'], { stdio: 'ignore' }).status === 0;

@@ -1,33 +1,12 @@
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8');
 const HEX = '0123456789abcdef';
-const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
-const base64Of = (bytes, url) => {
-  let out = '';
-  for (let at = 0; at < bytes.length; at += 3) {
-    const a = bytes[at];
-    const b = bytes[at + 1];
-    const c = bytes[at + 2];
-    out += B64[a >> 2] + B64[((a & 3) << 4) | ((b ?? 0) >> 4)];
-    out += b === undefined ? '=' : B64[((b & 15) << 2) | ((c ?? 0) >> 6)];
-    out += c === undefined ? '=' : B64[c & 63];
-  }
-  return url ? out.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') : out;
-};
+const base64Of = (bytes, url) => bytes.toBase64(url ? { alphabet: 'base64url', omitPadding: true } : {});
 
 const bytesOfBase64 = (text) => {
   const clean = text.replace(/-/g, '+').replace(/_/g, '/').replace(/[^A-Za-z0-9+/]/g, '');
-  const out = new Uint8Array(Math.floor((clean.length * 3) / 4));
-  let at = 0;
-  for (let index = 0; index < clean.length; index += 4) {
-    const n = [0, 1, 2, 3].map((offset) => (index + offset < clean.length ? B64.indexOf(clean[index + offset]) : 0));
-    const word = (n[0] << 18) | (n[1] << 12) | (n[2] << 6) | n[3];
-    if (at < out.length) out[at++] = (word >> 16) & 255;
-    if (at < out.length) out[at++] = (word >> 8) & 255;
-    if (at < out.length) out[at++] = word & 255;
-  }
-  return out;
+  return Uint8Array.fromBase64(clean.length % 4 === 1 ? clean.slice(0, -1) : clean);
 };
 
 const bytesOfHex = (text) => {

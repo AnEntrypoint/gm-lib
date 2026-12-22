@@ -16,7 +16,7 @@ No JS bundle is touched, so `make js` and pnpm are not needed.
 
 ## Shims
 
-`globals.js` installs `process` and `Buffer`; `fs`, `path` (txiki's own `tjs:path`), `os`, `child_process`, `url`, `crypto` (`randomBytes`), `timers/promises`, `readline`, `module` (`createRequire`, built-ins only), `events` and `http` (throws) mirror the subset gm-lib uses. `import.meta.url` is rewritten to `file:///__gm__/<repo path>`, and `package.json` is embedded, so `--version` and the `__gm__/bin/gm.js` self-spawn used by `gate` and `superagent` resolve inside the binary. `intl.js` supplies the two `Intl` pieces QuickJS lacks (`Segmenter` for graphemes, `DateTimeFormat().resolvedOptions()`). A `run_code` body with `format: esm` is loaded by txiki's own module loader, which does not know `node:`, so `module.js` rewrites its `node:` specifiers to small stub modules written next to the body file (the build swaps the single `import()` in `src/node/run-code.js` for that loader and fails if the line changes). Standard output and error are written with `tjsSync.write`, so they are ordered and flushed before exit.
+`globals.js` installs `process` and `Buffer`; `fs`, `path` (txiki's own `tjs:path`), `os`, `child_process`, `url`, `crypto` (`randomBytes`), `timers/promises`, `readline`, `module` (`createRequire`, built-ins only), `events`, `net` (`connect` for one request and its answer) and `http` (throws) mirror the subset gm-lib uses. `import.meta.url` is rewritten to `file:///__gm__/<repo path>`, and `package.json` is embedded, so `--version` and the `__gm__/bin/gm.js` self-spawn used by `gate` and `superagent` resolve inside the binary. `intl.js` supplies the two `Intl` pieces QuickJS lacks (`Segmenter` for graphemes, `DateTimeFormat().resolvedOptions()`). A `run_code` body with `format: esm` is loaded by txiki's own module loader, which does not know `node:`, so `module.js` rewrites its `node:` specifiers to small stub modules written next to the body file (the build swaps the single `import()` in `src/node/run-code.js` for that loader and fails if the line changes). Standard output and error are written with `tjsSync.write`, so they are ordered and flushed before exit.
 
 ## Test
 
@@ -24,7 +24,7 @@ No JS bundle is touched, so `make js` and pnpm are not needed.
 
 ## What works, what does not
 
-Verified from the compiled binary, on Linux x64 (dynamic and static glibc builds): `--version`, `--help`, `-p` with file, shell and `run_code` tools (both surfaces, ESM and CommonJS bodies, Bash timeouts kill the process group), prompts from piped stdin, sessions with `--session`, `-r` and `-c`, `sessions`, `check`, `mcp`, `events watch --once`, `gate run` (also `--detach`), `superagent list`, and the interactive TUI under a pty (raw mode, a turn, `/exit`; resize is wired to SIGWINCH but was not exercised).
+Verified from the compiled binary, on Linux x64 (dynamic and static glibc builds): `--version`, `--help`, `-p` with file, shell and `run_code` tools (both surfaces, ESM and CommonJS bodies, Bash timeouts kill the process group), prompts from piped stdin, sessions with `--session`, `-r` and `-c`, `sessions`, `check`, `mcp`, `events watch --once`, `gate run` (also `--detach`), `superagent list`, `desktop` against Freefall, and the interactive TUI under a pty (raw mode, a turn, `/exit`; resize is wired to SIGWINCH but was not exercised).
 
 Not working or not verified:
 

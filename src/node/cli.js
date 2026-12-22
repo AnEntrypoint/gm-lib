@@ -43,12 +43,12 @@ options:
 const VALUED = { '-p': 'print', '--print': 'print', '-r': 'resume', '--resume': 'resume', '-m': 'model', '--model': 'model', '--base-url': 'baseUrl', '--env-file': 'envFile', '--cwd': 'cwd', '--permission-mode': 'permissionMode', '--surface': 'surface', '--verification': 'verification', '--session': 'sessionId', '--scope': 'scope' };
 const FLAGS = { '--once': 'once', '-c': 'continue', '--continue': 'continue', '--trace': 'trace', '-v': 'version', '--version': 'version', '-h': 'help', '--help': 'help' };
 
-export const parseArgs = (argv) => {
+export const parseArgs = (argv, { valued = VALUED, flags = FLAGS, usage = USAGE } = {}) => {
   const options = { words: [] };
   for (let at = 0; at < argv.length; at++) {
     const arg = argv[at];
     const [name, inline] = arg.startsWith('--') && arg.includes('=') ? [arg.slice(0, arg.indexOf('=')), arg.slice(arg.indexOf('=') + 1)] : [arg, undefined];
-    if (VALUED[name]) {
+    if (valued[name]) {
       const value = inline ?? argv[at + 1];
       if (inline === undefined) at += 1;
       if (name === '-p' || name === '--print') {
@@ -57,10 +57,10 @@ export const parseArgs = (argv) => {
         else if (value !== undefined) at -= 1;
         continue;
       }
-      if (value === undefined) throw new Error(`gm: ${name} needs a value\n${USAGE}`);
-      options[VALUED[name]] = value;
-    } else if (FLAGS[name]) options[FLAGS[name]] = true;
-    else if (arg.startsWith('-') && arg !== '-') throw new Error(`gm: unknown option '${arg}'\n${USAGE}`);
+      if (value === undefined) throw new Error(`gm: ${name} needs a value\n${usage}`);
+      options[valued[name]] = value;
+    } else if (flags[name]) options[flags[name]] = true;
+    else if (arg.startsWith('-') && arg !== '-') throw new Error(`gm: unknown option '${arg}'\n${usage}`);
     else options.words.push(arg);
   }
   return options;

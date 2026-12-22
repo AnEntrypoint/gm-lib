@@ -1,6 +1,5 @@
 import { spawn } from 'node:child_process';
 import { closeSync, mkdirSync, openSync, readFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -30,14 +29,14 @@ export const freefallPlanner = ({ endpoint, protocol, model }, apiKey) => {
 
 export const freefallArgs = ({ port = FREEFALL_PORT, planner, decider }) => ['serve', '--host', '127.0.0.1', '--port', String(port), '--only-named-hosted', ...(planner ? ['--app-provider', planner] : []), ...(decider ? ['--decider', decider] : [])];
 
-const endpointOf = async (home, port) => {
+const endpointOf = (home, port) => {
   const path = join(home, '.freefall', `control-${port}`);
   if (process.platform !== 'win32') return { path: `${path}.sock` };
-  return { host: '127.0.0.1', ...JSON.parse(await readFile(`${path}.json`, 'utf8')) };
+  return { host: '127.0.0.1', ...JSON.parse(readFileSync(`${path}.json`, 'utf8')) };
 };
 
 const exchange = async (home, port, request, signal) => {
-  const { token, ...address } = await endpointOf(home, port);
+  const { token, ...address } = endpointOf(home, port);
   const socket = connect({ ...address, signal });
   socket.end(`${JSON.stringify({ ...request, token })}\n`);
   const chunks = [];
