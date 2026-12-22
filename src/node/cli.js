@@ -20,6 +20,7 @@ export const USAGE = `usage: gm [options] [prompt]
        gm check                show the provider, model and tools
        gm mcp                  serve run_code and finish over stdio as a standard MCP server
        gm superagent <verb>    dispatch peers: list, start, status, resume, instruct, journal, stop, cycle, decisions, house, watch
+       gm desktop <op>         see and operate the graphical programs of this computer through Freefall: observe, act, run_task, task_status, tasks, stop, set_mode
        gm events watch [--once]  wake saved sessions when their schedules and event subscriptions fire; --once runs what is due and exits
 
 options:
@@ -75,6 +76,7 @@ const readStdin = async (stdin) => {
 export const main = async (argv = process.argv.slice(2), { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr, env = process.env } = {}) => {
   if (argv[0] === 'gate') return (await import('./gate.js')).runGateCommand(argv.slice(1), { root: process.cwd(), home: homedir(), env, stdout, stderr });
   if (argv[0] === 'mcp') return (await import('./mcp.js')).runMcpServer({ root: process.cwd(), home: homedir(), env, input: stdin, output: stdout });
+  if (argv[0] === 'desktop') return (await import('./desktop.js')).runDesktopCommand(argv.slice(1), { env, home: homedir(), stdout, stderr });
   if (argv[0] === 'superagent') return runSuperagentCommand(argv.slice(1), { root: process.cwd(), home: homedir(), env, stdout, stderr });
   let options;
   try {
@@ -108,8 +110,8 @@ export const main = async (argv = process.argv.slice(2), { stdin = process.stdin
     return 2;
   }
   const hostRoot = options.cwd ?? process.cwd();
-  const hostOptions = { root: hostRoot, env, superagentTools: () => createSuperagentTools(createSuperagent({ root: hostRoot, home: homedir(), env: peerEnvironment(env, options) })), ...(options.surface ? { surface: options.surface } : {}), ...(options.verification ? { verification: options.verification } : {}), scope: options.scope ?? 'superagent' };
   const settings = loadNodeSettings({ env, envFile: options.envFile ?? env.GM_ENV_FILE, overrides: { ...(options.model ? { GM_MODEL: options.model } : {}), ...(options.baseUrl ? { GM_BASE_URL: options.baseUrl } : {}) } });
+  const hostOptions = { root: hostRoot, env, settings, superagentTools: () => createSuperagentTools(createSuperagent({ root: hostRoot, home: homedir(), env: peerEnvironment(env, options) })), ...(options.surface ? { surface: options.surface } : {}), ...(options.verification ? { verification: options.verification } : {}), scope: options.scope ?? 'superagent' };
   const resume = options.continue ? 'latest' : options.resume ?? null;
   const root = options.cwd ?? process.cwd();
   const [command] = options.words;
