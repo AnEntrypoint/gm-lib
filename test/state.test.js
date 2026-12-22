@@ -23,6 +23,16 @@ test('withLock runs concurrent read-modify-write cycles one at a time', async ()
   rmSync(dir, { recursive: true });
 });
 
+test('withLock waits through a queue longer than its limit, which counts one holder only', async () => {
+  const dir = scratch();
+  const file = join(dir, 'table.json');
+  const ran = await Promise.all(Array.from({ length: 8 }, (_, index) => withLock(file, () => sleep(100).then(() => index), { pollMs: 5, timeoutMs: 400 })));
+  assert.deepEqual(ran, [0, 1, 2, 3, 4, 5, 6, 7]);
+  writeFileSync(`${file}.lock`, String(process.pid));
+  await assert.rejects(withLock(file, () => 'ran', { pollMs: 5, timeoutMs: 100 }), new RegExp(`held by pid ${process.pid}`));
+  rmSync(dir, { recursive: true });
+});
+
 test('withLock takes over a lock whose process is gone and releases after an error', async () => {
   const dir = scratch();
   const file = join(dir, 'table.json');

@@ -110,10 +110,10 @@ export const createGate = ({ root, home, env = process.env, out = (text) => proc
     const status = latest.cancelled ? 'cancelled' : code === 0 ? 'passed' : 'failed';
     sink(`${partOf(ticket.label)}_DONE ${code}\n`);
     const finished = { ...running, status, exitCode: code, endedAt: new Date().toISOString(), childPid: undefined };
-    writeTicket(finished);
     appendFileSync(historyPath, `${JSON.stringify(finished)}\n`);
     if (status === 'passed' && ticket.cacheable !== false) await withLock(passedPath, () => writeJson(passedPath, { ...passedTable(), [passedKey(ticket)]: true }));
     rmSync(slot, { force: true });
+    writeTicket(finished);
     return finished;
   };
 

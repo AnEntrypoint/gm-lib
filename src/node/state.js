@@ -32,15 +32,17 @@ export const writeJsonAtomic = (path, value) => {
 
 const deletePending = (error) => process.platform === 'win32' && (error.code === 'EPERM' || error.code === 'EACCES');
 
-const holderOf = (lock) => {
+let taken = 0;
+
+const textOf = (lock) => {
   try {
-    return Number.parseInt(readFileSync(lock, 'utf8'), 10);
+    return readFileSync(lock, 'utf8');
   } catch {
-    return Number.NaN;
+    return '';
   }
 };
 
-const breakStale = (lock, holder) => {
+const breakStale = (lock, text) => {
   const breaker = `${lock}.break`;
   try {
     closeSync(openSync(breaker, 'wx'));
@@ -49,7 +51,7 @@ const breakStale = (lock, holder) => {
     return false;
   }
   try {
-    if (holderOf(lock) === holder) rmSync(lock, { force: true });
+    if (textOf(lock) === text) rmSync(lock, { force: true });
   } finally {
     rmSync(breaker, { force: true });
   }
@@ -59,11 +61,12 @@ const breakStale = (lock, holder) => {
 export const withLock = async (path, work, { pollMs = 20, timeoutMs = 10000 } = {}) => {
   const lock = `${path}.lock`;
   mkdirSync(dirname(lock), { recursive: true });
-  const until = Date.now() + timeoutMs;
+  let seen = null;
+  let until = Date.now() + timeoutMs;
   for (;;) {
     try {
       closeSync(openSync(lock, 'wx'));
-      writeFileSync(lock, String(process.pid));
+      writeFileSync(lock, `${process.pid} ${taken += 1}`);
       break;
     } catch (error) {
       if (deletePending(error)) {
@@ -72,8 +75,13 @@ export const withLock = async (path, work, { pollMs = 20, timeoutMs = 10000 } = 
         continue;
       }
       if (error.code !== 'EEXIST') throw error;
-      const holder = holderOf(lock);
-      if (Number.isInteger(holder) && !alive(holder) && breakStale(lock, holder)) continue;
+      const text = textOf(lock);
+      const holder = Number.parseInt(text, 10);
+      if (Number.isInteger(holder) && !alive(holder) && breakStale(lock, text)) continue;
+      if (text !== seen) {
+        seen = text;
+        until = Date.now() + timeoutMs;
+      }
       if (Date.now() < until) await sleep(pollMs);
       else if (Number.isInteger(holder)) throw new Error(`lock ${lock} is held by pid ${holder}`);
       else rmSync(lock, { force: true });
