@@ -195,4 +195,4 @@ Windows rules for tests and the Node adapter: `os.homedir()` reads `USERPROFILE`
 
 ## Consumers reference gm-lib
 
-Shared code flows gm-lib to consumers and never back; gm-lib has no dependency on Freddie, thebird or Birdman. Freddie's `agent-gm` and `@freddie/freddie-llm-gm` pin one gm-lib commit, and thebird bundles gm from the Freddie checkout it builds; Freddie tests use `gm-lib/testing` instead of their own fake provider. Freddie keeps its own file-edit guards, session log, permissions, subagents and compaction (different contracts); the reasoning is in Freddie's Agent Note `2026-12-14-gm-lib-owns-the-turn-and-the-wire.md`.
+Shared code flows gm-lib to consumers and never back; gm-lib has no dependency on Freddie or thebird. Freddie's `agent-gm` and `@freddie/freddie-llm-gm` pin one gm-lib commit, and thebird bundles gm from the Freddie checkout it builds; Freddie tests use `gm-lib/testing` instead of their own fake provider. Freddie keeps its own file-edit guards, session log, permissions, subagents and compaction (different contracts); the reasoning is in Freddie's Agent Note `2026-12-14-gm-lib-owns-the-turn-and-the-wire.md`.

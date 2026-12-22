@@ -138,7 +138,7 @@ The file is a store shared by every bus and window over the same folder, so no i
 
 ## Hosts: firing sources and waking the agent
 
-A host is the page or program around the session. It has three jobs, all through one object, the event hub (`createEventHub`): register its own sources, push occurrences into them from anywhere (a terminal exit, a file change, a Birdman tab event), and decide how a due or fired subscription wakes the agent when no session is open.
+A host is the page or program around the session. It has three jobs, all through one object, the event hub (`createEventHub`): register its own sources, push occurrences into them from anywhere (a terminal exit, a file change, a page event in a browser), and decide how a due or fired subscription wakes the agent when no session is open.
 
 ```js
 import { createEventHub, createGmSession } from 'gm-lib';
