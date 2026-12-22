@@ -109,7 +109,7 @@ const targetOf = (call, absolutePath) => {
   return null;
 };
 
-export const BROWSER_RUNTIME = { operatingSystem: 'emscripten', shellPath: 'just-bash', gitAvailable: false, gitWorktree: 'unavailable' };
+export const BROWSER_RUNTIME = { operatingSystem: 'a browser page', shellPath: 'unavailable', gitAvailable: false, gitWorktree: 'unavailable' };
 
 export const createInstructionContext = ({ fsOp, localState, root = '/workspace', home = root, runtime = BROWSER_RUNTIME, interactive = true, permissionMode = 'ask', now = () => new Date() } = {}) => {
   const { absolutePath, shownPath } = pathsFor(root);

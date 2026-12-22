@@ -1,4 +1,4 @@
-import { THEBIRD_BASH_BACKGROUND_REFUSAL, THEBIRD_BASH_DESCRIPTION, THEBIRD_ENVIRONMENT_PROMPT } from './prompt.js';
+import { THEBIRD_ENVIRONMENT_PROMPT, THEBIRD_RUNTIME } from './prompt.js';
 
 export const pageJournal = (entry) => {
   (globalThis.THEBIRD_GM_JOURNAL ??= []).push(entry);
@@ -7,9 +7,8 @@ export const pageJournal = (entry) => {
 export const pageHostDefaults = () => ({
   workspace: '/workspace',
   home: '/workspace',
+  runtime: THEBIRD_RUNTIME,
   environmentPrompt: THEBIRD_ENVIRONMENT_PROMPT,
-  bashDescription: THEBIRD_BASH_DESCRIPTION,
-  bashBackgroundRefusal: THEBIRD_BASH_BACKGROUND_REFUSAL,
   journal: pageJournal,
   version: 'gm (in-page engine)',
 });
@@ -25,7 +24,8 @@ export const createBrowserHost = ({ client, ask, localState, ...overrides }) => 
   client.serve({ verb: (id, name, args) => dispatchers.get(id)(name, args) });
   return {
     ...pageHostDefaults(),
-    bash: (command) => client.tool(command),
+    bash: (command, { signal } = {}) => client.tool(command, signal),
+    bashCancelsBySignal: true,
     cancelBash: () => client.cancelTool(),
     fsOp: (payload) => client.fsOp(payload),
     withLock: pageLock,
