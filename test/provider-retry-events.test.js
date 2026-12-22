@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { callModel, gmSettings, resolveProvider, usageOf } from '../src/index.js';
-import * as browserCore from '../src/browser/core.js';
 import * as nodeEntry from '../src/node/index.js';
 import { fakeSettings, scriptedProvider } from '../src/testing/fake-provider.js';
 
@@ -9,7 +8,6 @@ const message = [{ role: 'user', content: 'hi' }];
 const call = (provider, fetch, extra = {}) => callModel({ provider, apiKey: 'k-events', system: '', messages: message, tools: [], fetch, ...extra });
 
 test('usageOf is exported from every entry and normalises both usage shapes', () => {
-  assert.equal(browserCore.usageOf, usageOf);
   assert.equal(nodeEntry.usageOf, usageOf);
   assert.deepEqual(usageOf({ prompt_tokens: 100, completion_tokens: 7, prompt_tokens_details: { cached_tokens: 40 }, completion_tokens_details: { reasoning_tokens: 3 } }), { inputTokens: 60, outputTokens: 7, cacheReadTokens: 40, reasoningTokens: 3 });
   assert.deepEqual(usageOf({ input_tokens: 12, output_tokens: 5, cache_read_input_tokens: 2, cache_creation_input_tokens: 9 }), { inputTokens: 12, outputTokens: 5, cacheReadTokens: 2, cacheWriteTokens: 9 });

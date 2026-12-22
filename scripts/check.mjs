@@ -65,7 +65,7 @@ for (const file of files) {
   specifiers.set(file, sourcesOf(ast));
   if (/\/(src|bin)\//.test(file)) for (const line of unhiddenSpawns(ast)) problems.push(`${relative(root, file)}:${line}: a spawned process must set windowsHide so Windows opens no console window`);
 }
-const portable = files.filter((file) => /\/src\/(core|tui|browser)\//.test(file) || file.endsWith('/src/index.js'));
+const portable = files.filter((file) => /\/src\/(core|tui)\//.test(file) || file.endsWith('/src/index.js'));
 for (const file of portable) {
   for (const spec of specifiers.get(file)) if (!spec.startsWith('.')) problems.push(`${relative(root, file)}: imports '${spec}', but portable code imports only relative modules`);
 }

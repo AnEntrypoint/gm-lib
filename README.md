@@ -134,7 +134,7 @@ The file is a store shared by every bus and window over the same folder, so no i
 - `events_off` is the only removal path (a one-shot timer is removed after it fires). Each removal is a tombstone in the file's `removed` list (the last 200) and a line `{"kind":"removed","sub":"<id>","reason":"events_off"}` (or `"one-shot fired"`) in `events.json.log`. Another instance that still holds the entry drops it at its next transaction instead of saving it back.
 - A file that cannot be read fails loud and saves nothing: a read or filesystem error rejects the call and the next call tries again. A file that does not parse after three reads is copied to `events.json.corrupt-<ms>`, logged as `corrupt`, announced through `host.notify`, and replaced by `events.json.bak` when that parses (else by an empty list, with the copy kept); `bus.status().corruptCopy` holds the copy's path.
 - Integrity: ids this instance saw on disk that are missing at its next transaction, and (when a bus loads or `hub.start()` reloads) ids in `events.json.bak` that are missing now, with no tombstone and no `removed` line in the log (and, for a one-shot, no `fired` line), are logged as `{"kind":"lost-entry","sub":"<id>","restoredFrom":"memory"|"events.json.bak"}` and put back. A removal by a build without these tombstones looks the same and is undone; that is the price of never losing a timer.
-- `list()`, a tick that has something due, and a tick more than `limits.syncMs` (5 s) after the last read re-read the file, so the window that runs the clock sees what another window added and a window that is queued lists what the ticking one advanced. `fsOp` calls for these files carry `fresh: true`; a host whose filesystem is cached per window must serve those reads from durable storage (thebird's page does).
+- `list()`, a tick that has something due, and a tick more than `limits.syncMs` (5 s) after the last read re-read the file, so the window that runs the clock sees what another window added and a window that is queued lists what the ticking one advanced. `fsOp` calls for these files carry `fresh: true`; a host whose filesystem is cached per window must serve those reads from durable storage.
 
 ## Hosts: firing sources and waking the agent
 
@@ -167,7 +167,7 @@ await hub.emit('terminal-exit', { code: 1 });   // fire a source from outside an
 
 ### One table for a host's sources
 
-`defineSources(table, { emit })` (also from `gm-lib/browser-core`; one dependency-free file, `src/core/event-sources.js`) turns one table of sources into everything a host needs. A row is `{ about, extra, types, example }`: `types` maps each event type to `[kind, meaning]`, `extra` maps each extra field to `[kind, meaning]`, `example` is `{ type, filter, prompt }`.
+`defineSources(table, { emit })` (one dependency-free file, `src/core/event-sources.js`) turns one table of sources into everything a host needs. A row is `{ about, extra, types, example }`: `types` maps each event type to `[kind, meaning]`, `extra` maps each extra field to `[kind, meaning]`, `example` is `{ type, filter, prompt }`.
 
 ```js
 const sources = defineSources({
@@ -185,7 +185,7 @@ hub.addSource(sources.define('tabs', row));                                // a 
 
 `gm mcp` serves two tools over stdio as a standard MCP server: `run_code` (a JavaScript body with the verbs in scope) and `finish` (ends the run with a witness; refused while a row is open or a changed file is unverified, and the refusal names each one). Add it to a client as a stdio server whose command is `gm` with the argument `mcp`, run from the project directory.
 
-`mcpServer({ info, tools, protocolVersion })` (from `gm-lib` and `gm-lib/browser-core`; one portable file, `src/core/mcp-server.js`) is the JSON-RPC core behind `gm mcp`, for any host that owns its own transport. `tools` maps a name to `{ description, input, run(args) }`; a string result is the tool's text and anything else is sent as JSON, and a throw becomes an `isError` result `{ error, ...error.detail }`. It returns `{ list, summary, dispatch, handle }`: `dispatch(message)` answers `initialize`, `ping`, `tools/list` and `tools/call` (`null` for a `notifications/*` message), and `handle(body)` also takes a JSON-RPC batch.
+`mcpServer({ info, tools, protocolVersion })` (one portable file, `src/core/mcp-server.js`) is the JSON-RPC core behind `gm mcp`, for any host that owns its own transport. `tools` maps a name to `{ description, input, run(args) }`; a string result is the tool's text and anything else is sent as JSON, and a throw becomes an `isError` result `{ error, ...error.detail }`. It returns `{ list, summary, dispatch, handle }`: `dispatch(message)` answers `initialize`, `ping`, `tools/list` and `tools/call` (`null` for a `notifications/*` message), and `handle(body)` also takes a JSON-RPC batch.
 
 ## Updating and uninstalling
 
