@@ -53,7 +53,8 @@ test('a tool result may carry an image block, sent as an image part on each prot
   const blocks = [{ type: 'text', text: 'picture' }, { type: 'image', mediaType: 'image/png', data: 'AAAA' }];
   const messages = [...message, { role: 'assistant', text: '', toolCalls: [{ id: 'call_1', name: 'echo', input: {} }] }, { role: 'tool', id: 'call_1', name: 'echo', content: blocks }];
   const chat = requestBody({ provider: resolveProvider(fakeSettings({ baseUrl: 'https://fake.invalid/v1' })), system: '', messages, tools: [], effort: 'default' });
-  assert.deepEqual(chat.messages.at(-1).content, [{ type: 'text', text: 'picture' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }]);
+  assert.equal(chat.messages.at(-2).content, 'picture');
+  assert.deepEqual(chat.messages.at(-1).content.at(-1), { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } });
   const anthropic = requestBody({ provider: resolveProvider(fakeSettings({ baseUrl: 'https://fake.invalid/v1', protocol: 'anthropic-messages' })), system: '', messages, tools: [], effort: 'default' });
   assert.deepEqual(anthropic.messages.at(-1).content[0].content, [{ type: 'text', text: 'picture' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }]);
 });
