@@ -338,9 +338,16 @@ test('killTree stops a descendant that left the root\'s process group, as taskki
     }
   };
   const group = (pid) => Number(readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1].split(' ')[2]);
+  const gone = (pid) => {
+    try {
+      return readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1].startsWith('Z');
+    } catch {
+      return true;
+    }
+  };
   assert.ok(await until(() => group(escaped) === escaped), 'the child never left the root group');
   killTree(root.pid);
-  const stopped = await until(() => !alive(escaped) || readFileSync(`/proc/${escaped}/stat`, 'utf8').split(') ')[1]?.startsWith('Z'), 3000).catch(() => false);
+  const stopped = await until(() => gone(escaped), 3000).catch(() => false);
   if (!stopped && alive(escaped)) process.kill(escaped, 'SIGKILL');
   assert.ok(stopped, 'the setsid child outlived killTree');
 });
