@@ -1,11 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readJson, sleep, withLock, writeJsonAtomic } from '../src/node/state.js';
 import { createSuperagent } from '../src/node/superagent.js';
+
+const GONE = '2147483646';
 
 const scratch = () => mkdtempSync(join(tmpdir(), 'gm-state-'));
 
@@ -36,7 +38,7 @@ test('withLock waits through a queue longer than its limit, which counts one hol
 test('withLock takes over a lock whose process is gone and releases after an error', async () => {
   const dir = scratch();
   const file = join(dir, 'table.json');
-  writeFileSync(`${file}.lock`, '2147483646');
+  writeFileSync(`${file}.lock`, GONE);
   assert.equal(await withLock(file, () => 'ran'), 'ran');
   await assert.rejects(withLock(file, () => { throw new Error('boom'); }), /boom/);
   assert.equal(existsSync(`${file}.lock`), false);
@@ -56,12 +58,11 @@ test('processes that find the same stale lock break it once, so only one of them
       if (!overlap) rmSync(file + '.inside', { force: true });
     }, { pollMs: 1 });
     process.stdout.write(String(overlap));`;
-  const dead = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))']).stdout.toString();
   let overlaps = 0;
   for (let trial = 0; trial < 4; trial++) {
     const dir = scratch();
     const file = join(dir, 'table.json');
-    writeFileSync(`${file}.lock`, dead);
+    writeFileSync(`${file}.lock`, GONE);
     const startAt = String(Date.now() + 500);
     const outputs = await Promise.all(Array.from({ length: 8 }, () => new Promise((resolve) => {
       const child = spawn(process.execPath, ['--input-type=module', '-e', worker, file, startAt]);
@@ -70,7 +71,7 @@ test('processes that find the same stale lock break it once, so only one of them
       child.stderr.on('data', (data) => { text += data; });
       child.on('close', () => resolve(text));
     })));
-    for (const text of outputs) assert.match(text, /^[01]$/);
+    assert.deepEqual(outputs.filter((text) => !/^[01]$/.test(text)), []);
     overlaps += outputs.filter((text) => text === '1').length;
     assert.equal(existsSync(`${file}.lock`), false);
     rmSync(dir, { recursive: true });
