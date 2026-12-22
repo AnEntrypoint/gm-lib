@@ -91,19 +91,21 @@ test('desktop run_task answers when the task ended, and stops it when the call i
   assert.equal(calls.at(-1).op, 'stop');
 });
 
-test('calls made while Freefall is down start it once and wait for a connected app', async (t) => {
+test('calls made while Freefall is down start it once and wait for a connected app and its first picture', async (t) => {
   const home = homeOf(t);
   let starts = 0;
   let offline = 2;
+  let calls;
   const client = createFreefall({ home, start: async () => {
     starts += 1;
-    await brain(t, home, { tasks: () => (offline-- > 0 ? { offline: true } : { value: [] }), set_mode: ({ mode }) => ({ value: { mode } }) });
+    calls = await brain(t, home, { tasks: () => (offline-- > 0 ? { offline: true } : { value: [] }), set_mode: ({ mode }) => ({ value: { mode } }) });
     return new Promise(() => {});
   } });
   await assert.rejects(client('stop'), /^Error: Freefall is not running$/);
   assert.equal(starts, 0);
   assert.deepEqual(await Promise.all([client('set_mode', { mode: 'guide' }), client('set_mode', { mode: 'guide' })]), [{ mode: 'guide' }, { mode: 'guide' }]);
   assert.equal(starts, 1);
+  assert.deepEqual(calls.slice(-4).map((call) => call.op), ['tasks', 'observe', 'set_mode', 'set_mode']);
 });
 
 test('the errors name what is missing: the program, the app, or what the program said before it ended', async (t) => {

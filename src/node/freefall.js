@@ -78,7 +78,10 @@ export const createFreefall = ({ home = homedir(), port = FREEFALL_PORT, start =
     for (;;) {
       if (failed) throw failed;
       const answer = await ask({ op: 'tasks' });
-      if (Object.hasOwn(answer, 'value')) return;
+      if (Object.hasOwn(answer, 'value')) {
+        await ask({ op: 'observe' });
+        return;
+      }
       if (answer.offline && !running) {
         running = true;
         until = Math.min(until, Date.now() + clientMs);

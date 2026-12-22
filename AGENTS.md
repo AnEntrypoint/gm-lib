@@ -64,7 +64,7 @@ The third single-call body in a row adds the batch notice, so `fs_readdir` in th
 ## Desktop
 
 - `src/core/desktop-tool.js` holds the tool and `runDesktop`, portable; a host offers the tool by having `host.desktop(op, args, { signal })`. `src/node/freefall.js` is that function for Node: one JSON line each way over Freefall's owner-only control socket (`~/.freefall/control-<port>.sock`; on Windows the loopback port and token in `control-<port>.json`). `freefall mcp` is not used: it is a second Python program to start and speaks to the same socket.
-- A call goes straight to the socket. Only when that finds no brain or no app does one shared wait probe with `tasks`, which answers as soon as an app is connected. A brain that already runs is never restarted or reconfigured, and its confirmations are answered in its app only.
+- A call goes straight to the socket. Only when that finds no brain or no app does one shared wait probe with `tasks`, which answers as soon as an app is connected, and then waits for the first picture: `act` refuses to run before there is one. A brain that already runs is never restarted or reconfigured, and its confirmations are answered in its app only.
 - Closing the socket does not cancel an op in the brain, so an aborted `act` or `run_task` sends `stop`.
 - `freefall serve` gets the model as `--app-provider`, which yields to the user's own Freefall config, and `--only-named-hosted`, which keeps the safety checker and speech on this computer unless the user names a hosted one. The provider names `openrouter`, `deepseek` and `anthropic` are kept so that Freefall tells the user who receives the screen.
 - A `gm.tool-content` result inside `run_code` gives the body its text and puts at most the last 4 pictures beside the value.
