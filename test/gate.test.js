@@ -63,6 +63,21 @@ test('detached tickets queue on one slot in order, and a wait that times out is 
   assert.equal(readFileSync(join(root, 'order.txt'), 'utf8'), 'A\nB\n');
 });
 
+test('a ticket counts as finished only after its pass and its history are recorded', async (t) => {
+  const { root, env } = setup(t);
+  const lock = join(env.HOME, '.gm', 'gate', 'passed.json.lock');
+  mkdirSync(join(env.HOME, '.gm', 'gate'), { recursive: true });
+  writeFileSync(lock, String(process.pid));
+  const ticket = (await gate(root, env, ['run', 'proj-unit', '--tree', 'v1', '--detach', '--', 'echo ran > ran.txt'])).stdout.trim();
+  while (!existsSync(join(root, 'ran.txt'))) await new Promise((done) => setTimeout(done, 20));
+  const early = await gate(root, env, ['wait', ticket, '--timeout', '1000']);
+  rmSync(lock);
+  assert.equal(early.code, 124);
+  assert.equal((await gate(root, env, ['wait', ticket, '--timeout', '60000'])).code, 0);
+  assert.match((await gate(root, env, ['run', 'proj-unit', '--tree', 'v1', '--', 'echo ran > ran.txt'])).stdout, /^CACHED proj-unit on v1/);
+  assert.match((await gate(root, env, ['history'])).stdout, new RegExp(ticket));
+});
+
 test('stop ends a running ticket as cancelled and frees its slot for the next one', async (t) => {
   const { root, env } = setup(t);
   const long = (await gate(root, env, ['run', 'proj-long', '--tree', 'v1', '--detach', '--', 'sleep 30'])).stdout.trim();

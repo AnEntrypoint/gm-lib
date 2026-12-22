@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import { createGmSession, createRun, systemPromptFor } from '../src/index.js';
 import { createNodeHost } from '../src/node/index.js';
 import { createNodeRunCode } from '../src/node/run-code.js';
-import { pageHostDefaults } from '../src/browser/core.js';
 import { fakeSettings, scriptedProvider } from '../src/testing/fake-provider.js';
 
 const sandbox = (t) => {
@@ -21,7 +20,6 @@ test('every host runs the audit prompt by default; host.auditor false turns it o
   const { root, home } = sandbox(t);
   assert.match(systemPromptFor({ workspace: root, environmentPrompt: 'x' }), /# Audit discipline/);
   assert.match(systemPromptFor(createNodeHost({ root, home })), /# Audit discipline/);
-  assert.match(systemPromptFor(pageHostDefaults()), /# Audit discipline/);
   assert.doesNotMatch(systemPromptFor({ auditor: false, environmentPrompt: 'x' }), /Audit discipline/);
   assert.doesNotMatch(systemPromptFor(createNodeHost({ root, home, auditor: false })), /Audit discipline/);
 });

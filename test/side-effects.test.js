@@ -40,7 +40,7 @@ test('sideEffects names exactly the modules whose top level changes something ou
   assert.deepEqual(declared, found);
 });
 
-test('no module the browser core entry can reach has a top-level effect', () => {
+test('no portable module has a top-level effect', () => {
   const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
   const declared = Array.isArray(pkg.sideEffects) ? pkg.sideEffects : [];
   assert.deepEqual(declared.filter((file) => !file.startsWith('./src/node/')), []);

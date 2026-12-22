@@ -1,6 +1,6 @@
 # gm-lib
 
-The gm agent extracted from thebird-almostnode (`web/gm-*.js`) so it runs on a Node terminal and stays the library thebird consumes.
+The gm agent extracted from thebird-almostnode (`web/gm-*.js`) so it runs on a Node terminal. thebird runs `src/node/cli.js` in its Linux machine; Freddie imports the library.
 
 ## Design constraint
 
@@ -10,18 +10,17 @@ Buildless to iterate, built to distribute: source runs as written under plain `n
 
 - `src/core/`: provider, engine (tool loop), agent session, session store, permissions, undo, instructions, file, shell, `run_code` and subagent tools, prompts. Portable: imports only relative modules.
 - `src/tui/`: the terminal TUI (editor, footer, transcript, markdown). Portable.
-- `src/browser/`: the thebird page adapter (`createBrowserHost`, page ask dialog, `handleGmRequest`, thebird prompts). Portable.
 - `src/node/`: the Node adapter (real fs, `bash -c` per call, `run_code` in-process, raw-mode TTY) and the CLI behind `bin/gm.js`.
-- `npm run check` fails on a comment, a syntax error, or a non-relative import under `src/core`, `src/tui`, `src/browser` or `src/index.js`. `test/browser-boundary.test.js` imports `src/index.js` and `src/browser/index.js` with every Node built-in blocked by a resolve hook.
+- `npm run check` fails on a comment, a syntax error, or a non-relative import under `src/core`, `src/tui` or `src/index.js`. `test/browser-boundary.test.js` imports `src/index.js` with every Node built-in blocked by a resolve hook.
 
 ## Host contract
 
-- The workspace root is `host.workspace` (default `/workspace`, the thebird page). Relative tool paths, `shownPath`, the session store, AGENTS.md lookup, `/memory` and exports all use it. The Node host sets it to the real directory, so the model's paths and the shell agree. Tool paths are posix: a Windows root such as `C:\Users\dev\proj` becomes `/C:/Users/dev/proj` in `absolutePath` and `shownPath` (which also take the root's native form), and `createFsOps` with `path.win32` drops the leading `/` before resolving. Before, the root was used as given, so every path a Windows model saw was absolute (`<path>/C:\Users\...\p.json</path>`), and an absolute tool path resolved under a second drive prefix (`C:\C:\Users\...`).
-- `host.environmentPrompt` is appended to `GM_SYSTEM_PROMPT`; `host.systemPrompt` replaces the base. The thebird text lives in `src/browser/prompt.js`. `GM_SYSTEM_PROMPT` tells the model to start long commands as background tasks and wait with WaitFor; neither host's Bash has them, so both environment prompts (`THEBIRD_ENVIRONMENT_PROMPT`, `nodeEnvironmentPrompt` in `src/node/host.js`) say that guidance does not apply and how to run a long command instead. The Node one was missing it until 2026-12-20: a real DeepSeek turn spent five `run_code` bodies looking for `run_in_background` and WaitFor before running an 8 s script in the foreground.
-- `host.runtime` fills `<gm-turn-context>` (operating system, shell, git). The thebird page host says Debian on arm64 (`THEBIRD_RUNTIME`); without a runtime the block says a browser page, no shell and no git.
-- Extra tools come in through `host.extraTools` (an array, or a function of the tool host that returns one) or the `extraTools` option of `createGmSession`. A tool with `gatedIn: ['ask']` asks before running in that permission mode; a tool with `readOnly: true` is offered to the explore and plan subagents. thebird's `thebird_register`/`thebird_unregister` need `gatedIn: ['ask']`, and `thebird_pane`/`thebird_ports` need `readOnly: true`, to keep their old behaviour.
-- `surface` (`code` or `all`, from `createGmSession({ surface })`, the Node `--surface` flag or `host.surface`) decides what the model is offered. `code` (the default) offers `run_code` alone; every other host tool, extra tool and `Agent` is a verb called as a plain function in scope (`<name>(args)`, or `call(name, args)` for any name; there is no `gm` namespace), and permissions still gate each verb. Plan mode offers `run_code` with the read-only profile's verbs. Subagents are always code-only. thebird's tools are verbs under the default surface.
-- `gmSettings(value)` has no global default; the browser adapter's `pageSettings()` reads `window.THEBIRD_GM`, and `runPageTui` passes it to the TUI.
+- The workspace root is `host.workspace` (default `/workspace`). Relative tool paths, `shownPath`, the session store, AGENTS.md lookup, `/memory` and exports all use it. The Node host sets it to the real directory, so the model's paths and the shell agree. Tool paths are posix: a Windows root such as `C:\Users\dev\proj` becomes `/C:/Users/dev/proj` in `absolutePath` and `shownPath` (which also take the root's native form), and `createFsOps` with `path.win32` drops the leading `/` before resolving. Before, the root was used as given, so every path a Windows model saw was absolute (`<path>/C:\Users\...\p.json</path>`), and an absolute tool path resolved under a second drive prefix (`C:\C:\Users\...`).
+- `host.environmentPrompt` is appended to `GM_SYSTEM_PROMPT`; `host.systemPrompt` replaces the base. `GM_SYSTEM_PROMPT` tells the model to start long commands as background tasks and wait with WaitFor; the Node host's Bash has neither, so its environment prompt (`nodeEnvironmentPrompt` in `src/node/host.js`) says that guidance does not apply and how to run a long command instead. The prompt was missing it until 2026-12-20: a real DeepSeek turn spent five `run_code` bodies looking for `run_in_background` and WaitFor before running an 8 s script in the foreground.
+- `host.runtime` fills `<gm-turn-context>` (operating system, shell, git). Without a runtime the block says a browser page, no shell and no git.
+- Extra tools come in through `host.extraTools` (an array, or a function of the tool host that returns one) or the `extraTools` option of `createGmSession`. A tool with `gatedIn: ['ask']` asks before running in that permission mode; a tool with `readOnly: true` is offered to the explore and plan subagents.
+- `surface` (`code` or `all`, from `createGmSession({ surface })`, the Node `--surface` flag or `host.surface`) decides what the model is offered. `code` (the default) offers `run_code` alone; every other host tool, extra tool and `Agent` is a verb called as a plain function in scope (`<name>(args)`, or `call(name, args)` for any name; there is no `gm` namespace), and permissions still gate each verb. Plan mode offers `run_code` with the read-only profile's verbs. Subagents are always code-only.
+- `gmSettings(value)` has no global default.
 
 ## Node specifics
 
@@ -72,7 +71,6 @@ Every git call in the library, checked against the code. The library has no git 
 | `src/node/host.js` `gitWorktree` | `git rev-parse --show-toplevel` in the workspace | no | the status is non-zero, so the runtime reports `git_worktree: unavailable` and no error reaches a run |
 | `src/core/instructions.js` | renders `git_available` and `git_worktree` | no | prints the values it was given |
 | `src/core/subagent.js` | text in the explore prompt that names `git status` | no | no call; the model runs it only through Bash |
-| `src/browser/prompt.js`, `src/browser/host.js` | browser facts (`gitAvailable: false`) | no | no call |
 
 Red check (a git call that fails the run outside a repository): none. Witnesses: the session and `gm check` tests in `test/core-loop.test.js` and `test/cli.test.js` run in a temporary directory that is not a repository.
 
@@ -94,7 +92,7 @@ A turn is a run (`src/core/run.js`). It opens with `begin` (which locks a hash o
 - Background runs are not part of the ledger: Bash refuses `run_in_background`, so no background run can be open. Its schema offers only `command`, `cwd`, `timeout` and `description` (it used to list `run_in_background`, `disable_timeout` and `name` as "Not available", and models set them); the decoder still takes those names and refuses `run_in_background: true` and `name` with the reason. Its JSON reply's `state` is `completed` for exit 0, `failed` for a nonzero exit and `stopped` at a timeout (a nonzero exit used to read `completed`, which real models took for success).
 - Subagents have no run: their verbs that need one answer `no run is open`.
 - A subagent is named `agent-<call id>`, and a second `Agent` call with the same call id (every `Agent` verb in one `run_code` body shares the body's id) gets `-2`, `-3` and so on. Before, both got one name, the second replaced the first in the resume table, and a real DeepSeek turn saw two parallel explore subagents report the same `agent`.
-- Audit discipline: every host runs `AUDITOR_PROMPT` by default (decided, for the core, the Node host and the browser host alike; thebird-almostnode follows this change, so its prompt no longer has to stay byte-identical). `host.auditor = false` turns it off.
+- Audit discipline: every host runs `AUDITOR_PROMPT` by default (decided). `host.auditor = false` turns it off.
 - Process lesson: `node --test` sets `NODE_TEST_CONTEXT` for its children, and a nested `node --test` then prints no TAP. The test area runs with `env -u NODE_TEST_CONTEXT`.
 
 ## Gate
@@ -163,10 +161,10 @@ A session file is `{ version: 1, id, model, title?, updatedAt, messages }` under
 
 ## Relayed from thebird
 
-- `fs_read` returns the bare base64 string, not `{ base64 }`. This is the reply-shape rule (a verb returns its value alone), and consumers read the string. Decided 2026-12-14 (owner delegated the choice): kept. No thebird caller reads `.base64` from the verb (searched `web/gm-*.js` and `sdk/gm/*.js`), and the wrapper would break the one-rule reply shape for a single verb. A host that needs the old shape wraps it in its own `extraTools`.
-- A wrong argument type returns `{ ok: false, code: 'EINVAL', error: 'field "x" must be a string' }` as the verb's value. That is the schema check; the body continues. Decided 2026-12-14 (owner delegated the choice): kept as an object. It is the shape every failed host verb already returns (`{ ok: false, error }`), a tuple would be the only exception, and thebird has no code that checks for the old tuple. A failed host verb's `code` is the thrown error's own string `code`, else an upper-case prefix of its message, else `EIO`; a test-area name outside the rule is `EINVAL` (before, it was reported as `EIO`, and a real model quoted it as a tool defect).
-- `createGmSession` offers `run_code` alone unless the host sets `surface: 'all'`. thebird's page sets it.
-- `gm-lib/browser-core` (`src/browser/core.js`) is the browser surface without the TUI. `package.json` declares `sideEffects: ["./src/node/run-code.js"]`: that Node-only module registers `globalThis.__gmLibRuns` when imported; every other module's top level only builds values local to itself (`test/side-effects.test.js` parses `src` and fails when the list and the code disagree). Measured with esbuild 0.28.2 (`--bundle --minify --platform=browser --format=esm`, whole entry): `src/browser/core.js` 172269 bytes, `src/browser/index.js` 367615, `src/index.js` 358092. A consumer that imports only `createGmSession` bundles 151002 bytes from `core.js` and 151023 from `browser/index.js`; with `sideEffects` removed from a copy of the package the same consumer bundles 157910 from `core.js` and 217682 from `browser/index.js`, so the declaration is what lets a bundler drop the TUI from a `browser/index.js` import, and `browser-core` is the entry that carries no TUI even when it cannot. `gm-lib/browser` is unchanged.
+- `fs_read` returns the bare base64 string, not `{ base64 }`. This is the reply-shape rule (a verb returns its value alone), and consumers read the string. Decided 2026-12-14 (owner delegated the choice): kept. The wrapper would break the one-rule reply shape for a single verb. A host that needs the old shape wraps it in its own `extraTools`.
+- A wrong argument type returns `{ ok: false, code: 'EINVAL', error: 'field "x" must be a string' }` as the verb's value. That is the schema check; the body continues. Decided 2026-12-14 (owner delegated the choice): kept as an object. It is the shape every failed host verb already returns (`{ ok: false, error }`), and a tuple would be the only exception. A failed host verb's `code` is the thrown error's own string `code`, else an upper-case prefix of its message, else `EIO`; a test-area name outside the rule is `EINVAL` (before, it was reported as `EIO`, and a real model quoted it as a tool defect).
+- `createGmSession` offers `run_code` alone unless the host sets `surface: 'all'`.
+- `package.json` declares `sideEffects: ["./src/node/run-code.js"]`: that Node-only module registers `globalThis.__gmLibRuns` when imported; every other module's top level only builds values local to itself (`test/side-effects.test.js` parses `src` and fails when the list and the code disagree). The declaration is what lets a bundler drop the TUI from an import of `gm-lib`.
 
 ## MCP server
 
@@ -197,4 +195,4 @@ Windows rules for tests and the Node adapter: `os.homedir()` reads `USERPROFILE`
 
 ## Consumers reference gm-lib
 
-Shared code flows gm-lib to consumers and never back; gm-lib has no dependency on Freddie, thebird, web-xfce or Birdman. Freddie's `agent-gm` and `@freddie/freddie-llm-gm`, thebird and web-xfce's gm-events manifest pin one gm-lib commit and move together; thebird and Freddie tests use `gm-lib/testing` instead of their own fake provider. Freddie keeps its own file-edit guards, session log, permissions, subagents and compaction (different contracts); the reasoning is in Freddie's Agent Note `2026-12-14-gm-lib-owns-the-turn-and-the-wire.md`.
+Shared code flows gm-lib to consumers and never back; gm-lib has no dependency on Freddie or thebird. Freddie's `agent-gm` and `@freddie/freddie-llm-gm` pin one gm-lib commit, and thebird bundles gm from the Freddie checkout it builds; Freddie tests use `gm-lib/testing` instead of their own fake provider. Freddie keeps its own file-edit guards, session log, permissions, subagents and compaction (different contracts); the reasoning is in Freddie's Agent Note `2026-12-14-gm-lib-owns-the-turn-and-the-wire.md`.

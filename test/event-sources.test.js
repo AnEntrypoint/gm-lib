@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSourceRegistry, defineSources, matchesFilter, matchesTrigger, sourceInstructions } from '../src/index.js';
-import { defineSources as fromBrowserCore } from '../src/browser/core.js';
 
 const table = () => ({
   files: {
@@ -20,7 +19,6 @@ const table = () => ({
 test('one table gives registry definitions, generated instructions and a type-checked fire', () => {
   const fired = [];
   const sources = defineSources(table(), { emit: (source, event) => fired.push([source, event]) });
-  assert.equal(fromBrowserCore, defineSources);
   assert.deepEqual(sources.names(), ['files', 'servers']);
   const [files, servers] = sources.definitions();
   assert.equal(files.description, 'A file was written or removed. Each event has a type and a value.');

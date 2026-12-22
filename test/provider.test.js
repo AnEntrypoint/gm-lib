@@ -6,6 +6,12 @@ import { fakeSettings, scriptedProvider } from '../src/testing/fake-provider.js'
 const echo = defineTool('echo', 'echo a word', { word: { type: 'string' } }, ['word'], async ({ word }) => `echo:${word}`, { idempotent: true });
 const message = [{ role: 'user', content: 'hi' }];
 
+test('a provider over plain http is accepted on this computer only, so a key never crosses a network in clear text', () => {
+  const on = (baseUrl) => resolveProvider(fakeSettings({ baseUrl })).endpoint;
+  for (const host of ['localhost', 'models.localhost', '127.0.0.1', '127.0.0.2', '[::1]', 'host.internal', 'host.docker.internal', 'host.containers.internal']) assert.equal(on(`http://${host}:11434/v1`), `http://${host}:11434/v1/chat/completions`);
+  for (const host of ['example.com', '192.168.1.5', 'localhost.example.com', '127.0.0.1.example.com', 'notlocalhost', 'db.internal', 'xhost.internal', 'host.internal.example.com']) assert.throws(() => on(`http://${host}/v1`), /must use https, or http on this computer/);
+});
+
 test('tool arguments stream as one event per chunk, and the chunks join to the full arguments', async () => {
   const provider = scriptedProvider([{ tools: [{ name: 'echo', args: { word: 'hi' } }] }, { text: 'done' }]);
   const engine = createGmEngine({ model: 'fake/model', provider: { name: 'fake', baseUrl: 'https://fake.invalid/v1' }, apiKey: 'k', tools: [echo], fetch: provider.fetch });
