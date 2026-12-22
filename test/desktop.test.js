@@ -100,9 +100,9 @@ test('gm starts the freefall on PATH with the model settings, and reports how it
   const home = homeOf(t);
   const bin = join(home, 'bin');
   mkdirSync(bin);
-  writeFileSync(join(bin, 'freefall'), `#!/bin/sh\necho "$@" > "${home}/args"\nprintf %s "$OPENAI_COMPATIBLE_API_KEY" > "${home}/key"\necho 'port 8765 is in use' >&2\nexit 2\n`);
+  writeFileSync(join(bin, 'freefall'), `#!/bin/sh\necho "$@" > "${home}/args"\nprintf %s "$OPENAI_COMPATIBLE_API_KEY" > "${home}/key"\necho "$FREEFALL_MAX_TOKENS $FREEFALL_MAX_TURNS" > "${home}/room"\necho 'port 8765 is in use' >&2\nexit 2\n`);
   chmodSync(join(bin, 'freefall'), 0o755);
-  const env = { PATH: [bin, process.env.PATH].join(delimiter), HOME: home, GM_API_KEY: 'k-1', GM_MODEL: 'chat', GM_DESKTOP_MODEL: 'sees', GM_BASE_URL: 'https://example.com/v1' };
+  const env = { PATH: [bin, process.env.PATH].join(delimiter), HOME: home, GM_API_KEY: 'k-1', GM_MODEL: 'chat', GM_DESKTOP_MODEL: 'sees', GM_BASE_URL: 'https://example.com/v1', FREEFALL_MAX_TURNS: '7' };
   await assert.rejects(run(process.execPath, [BIN, 'desktop', 'observe'], { env, cwd: home }), (error) => {
     assert.equal(error.code, 1);
     assert.equal(error.stderr, 'gm desktop: Freefall ended with exit code 2: port 8765 is in use\n');
@@ -110,6 +110,7 @@ test('gm starts the freefall on PATH with the model settings, and reports how it
   });
   assert.equal(readFileSync(join(home, 'args'), 'utf8'), 'serve --host 127.0.0.1 --port 8765 --only-named-hosted --app-provider openai-compatible:sees\n');
   assert.equal(readFileSync(join(home, 'key'), 'utf8'), 'k-1');
+  assert.equal(readFileSync(join(home, 'room'), 'utf8'), '8000 7\n');
 });
 
 test('gm desktop writes the picture to a file and prints the rest as JSON', async (t) => {

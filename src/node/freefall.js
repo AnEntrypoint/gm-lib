@@ -17,6 +17,7 @@ const MAX_ANSWER_BYTES = 16 * 2 ** 20;
 const STARTING = new Set(['observe', 'act', 'run_task', 'set_mode']);
 const NOT_RUNNING = 'Freefall is not running';
 const NO_APP = 'Freefall is running, but no app is connected to it: open the Freefall app';
+const ROOM = { FREEFALL_MAX_TOKENS: '8000', FREEFALL_MAX_TURNS: '25' };
 const VENDORS = { 'openrouter.ai': 'openrouter', 'api.deepseek.com': 'deepseek' };
 
 export const NOT_INSTALLED = 'Freefall is not installed on this computer: open the Freefall app, or install the program from https://github.com/walidboulanouar/freefall';
@@ -127,7 +128,7 @@ export const createNodeDesktop = ({ home = homedir(), env = process.env, setting
     const planner = model === 'auto' ? null : freefallPlanner(resolveProvider({ ...provider, model }), apiKey);
     mkdirSync(dirname(log), { recursive: true });
     const output = openSync(log, 'w', 0o600);
-    const child = spawn('freefall', freefallArgs({ port, planner: planner?.spec }), { env: { ...env, ...planner?.env }, detached: true, stdio: ['ignore', output, output], windowsHide: true });
+    const child = spawn('freefall', freefallArgs({ port, planner: planner?.spec }), { env: { ...(planner && ROOM), ...env, ...planner?.env }, detached: true, stdio: ['ignore', output, output], windowsHide: true });
     closeSync(output);
     child.unref();
     return new Promise((resolve, reject) => {
