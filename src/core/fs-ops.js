@@ -99,12 +99,13 @@ export const createFsOps = (fs, { root = WORKSPACE, path: pathApi = posix } = {}
     return lists;
   };
 
-  const walkOp = (target, { includeIgnored, includeHidden, includeDirs }) => {
+  const walkOp = (target, { includeIgnored, includeHidden, includeDirs, includeStats, closed }) => {
     const ignoreRoot = target.startsWith(`${root}/`) || target === root ? root : target;
     const skipped = includeIgnored ? new Set() : new Set(DEFAULT_SKIPPED_NAMES);
     const keepHidden = includeHidden || includeIgnored;
     const files = [];
     const dirs = [];
+    const stats = [];
     let capReached = false;
     const visit = (dir, lists) => {
       const entries = readdirSync(dir, { withFileTypes: true });
@@ -119,6 +120,7 @@ export const createFsOps = (fs, { root = WORKSPACE, path: pathApi = posix } = {}
         if (!includeIgnored && ignoreDecision(lists, rel, isDir)) continue;
         if (isDir) {
           if (includeDirs) dirs.push(pathApi.relative(target, full));
+          if (closed.has(entry.name)) continue;
           const own = pathApi.join(full, '.gitignore');
           visit(full, !includeIgnored && existsSync(own) ? [...lists, parseIgnoreList(lenient.decode(bytesOf(own)), rel)] : lists);
         } else {
@@ -127,11 +129,15 @@ export const createFsOps = (fs, { root = WORKSPACE, path: pathApi = posix } = {}
             return;
           }
           files.push(pathApi.relative(target, full));
+          if (includeStats) {
+            const info = statSync(full, { throwIfNoEntry: false });
+            stats.push([info?.size ?? 0, info?.mtimeMs ?? 0]);
+          }
         }
       }
     };
     visit(target, includeIgnored ? [] : loadIgnoreLists(ignoreRoot, target));
-    return { files, dirs, capReached };
+    return { files, dirs, capReached, ...(includeStats ? { stats } : {}) };
   };
 
   const copyTree = (from, to, recursive) => {
@@ -148,7 +154,7 @@ export const createFsOps = (fs, { root = WORKSPACE, path: pathApi = posix } = {}
     writeFileSync(to, bytesOf(from));
   };
 
-  const fsOp = ({ op, path, content, offset, limit, includeIgnored, includeHidden, includeDirs, append, base64, recursive, force, from, to, maxBytes }) => {
+  const fsOp = ({ op, path, content, offset, limit, includeIgnored, includeHidden, includeDirs, includeStats, closed = [], append, base64, recursive, force, from, to, maxBytes }) => {
     if (op === 'rename') {
       const source = resolve(from);
       if (!existsSync(source)) throw missing(source);
@@ -214,7 +220,7 @@ export const createFsOps = (fs, { root = WORKSPACE, path: pathApi = posix } = {}
       const info = statSync(target, { throwIfNoEntry: false });
       if (!info) throw missing(target);
       if (!info.isDirectory()) return { path: target, directory: false, files: [pathApi.basename(target)], dirs: [], base: pathApi.dirname(target), size: info.size, mtimeMs: info.mtimeMs };
-      return { path: target, directory: true, base: target, ...walkOp(target, { includeIgnored: includeIgnored === true, includeHidden: includeHidden === true, includeDirs: includeDirs === true }) };
+      return { path: target, directory: true, base: target, ...walkOp(target, { includeIgnored: includeIgnored === true, includeHidden: includeHidden === true, includeDirs: includeDirs === true, includeStats: includeStats === true, closed: new Set(closed) }) };
     }
     if (op === 'stat') {
       const info = statSync(target, { throwIfNoEntry: false });
