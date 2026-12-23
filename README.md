@@ -204,7 +204,7 @@ hub.addSource(sources.define('tabs', row));                                // a 
 
 ## From an MCP client
 
-`gm mcp` serves two tools over stdio as a standard MCP server: `run_code` (a JavaScript body with the verbs in scope) and `finish` (ends the run with a witness; refused while a row is open or a changed file is unverified, and the refusal names each one). Add it to a client as a stdio server whose command is `gm` with the argument `mcp`, run from the project directory.
+`gm mcp` serves three tools over stdio as a standard MCP server: `run_code` (a JavaScript body with the verbs in scope), `desktop` ([the graphical programs](#graphical-programs), with the screen as a picture) and `finish` (ends the run with a witness; refused while a row is open or a changed file is unverified, and the refusal names each one). Add it to a client as a stdio server whose command is `gm` with the argument `mcp`, run from the project directory.
 
 `mcpServer({ info, tools, protocolVersion })` (one portable file, `src/core/mcp-server.js`) is the JSON-RPC core behind `gm mcp`, for any host that owns its own transport. `tools` maps a name to `{ description, input, run(args) }`; a string result is the tool's text and anything else is sent as JSON, and a throw becomes an `isError` result `{ error, ...error.detail }`. It returns `{ list, summary, dispatch, handle }`: `dispatch(message)` answers `initialize`, `ping`, `tools/list` and `tools/call` (`null` for a `notifications/*` message), and `handle(body)` also takes a JSON-RPC batch.
 
