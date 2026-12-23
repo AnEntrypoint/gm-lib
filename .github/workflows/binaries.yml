@@ -17,7 +17,6 @@ jobs:
   build:
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
-    continue-on-error: ${{ matrix.experimental || false }}
     strategy:
       fail-fast: false
       matrix:
@@ -27,7 +26,7 @@ jobs:
           - { target: macos-arm64, runner: macos-15, tjs: build/tjs, ext: '' }
           - { target: macos-x64, runner: macos-15-intel, tjs: build/tjs, ext: '' }
           - { target: windows-x64, runner: windows-latest, tjs: build/Release/tjs.exe, ext: .exe }
-          - { target: windows-arm64, runner: windows-11-arm, tjs: build/Release/tjs.exe, ext: .exe, experimental: true }
+          - { target: windows-arm64, runner: windows-11-arm, tjs: build/Release/tjs.exe, ext: .exe }
     defaults:
       run:
         shell: bash
@@ -62,7 +61,6 @@ jobs:
           node txiki/build.mjs --tjs "txiki.js/${{ matrix.tjs }}" --out "gm-${{ matrix.target }}${{ matrix.ext }}"
 
       - name: Test the compiled binary
-        continue-on-error: ${{ !startsWith(matrix.target, 'linux-') }}
         run: GM_TJS="$PWD/txiki.js/${{ matrix.tjs }}" node --test test/txiki.test.js
 
       - name: Smoke test

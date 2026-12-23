@@ -81,7 +81,7 @@ test('the errors name what is missing: the program, the app, or what the program
   await assert.rejects(createFreefall({ home })('observe'), /Freefall is not running: open the Freefall app/);
   await assert.rejects(createFreefall({ home, clientMs: 10, start: async () => 'Freefall ended with exit code 2: port in use' })('observe'), /exit code 2: port in use/);
   await assert.rejects(createFreefall({ home, startMs: 10, start: () => new Promise(() => {}) })('observe'), /did not start within 0.01 s/);
-  await assert.rejects(createNodeDesktop({ home, env: { PATH: home }, settings: () => gmSettings({ model: 'auto' }) })('observe'), /Freefall is not installed on this computer/);
+  await assert.rejects(createNodeDesktop({ home, env: { PATH: home }, settings: () => gmSettings({ model: 'auto' }) })('observe'), /There is no freefall command on this computer/);
   await assert.rejects(createNodeDesktop({ home, env: {}, settings: () => gmSettings({ model: 'm', baseUrl: 'ftp://x' }) })('observe'), /must use https/);
   await brain(t, home, { tasks: () => ({ offline: true }) });
   await assert.rejects(createFreefall({ home, clientMs: 10 })('tasks'), /no app is connected to it: open the Freefall app/);

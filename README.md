@@ -96,6 +96,8 @@ await desktop({ op: 'run_task', text: 'close the update window' });    // Freefa
 
 Each answer is JSON text, so a body that uses it calls `JSON.parse`. The other ops are `task_status`, `tasks`, `stop` and `set_mode`. Any agent with a shell has the same as commands: `gm desktop observe` writes the picture to a file and prints its place and size, `gm desktop act 'click 412 88'` runs lines, and `gm desktop` alone lists the rest. `gm mcp` returns the picture as MCP image content.
 
+On a computer of your own this needs a Mac. Freefall's programs for Windows and Linux are previews that connect only while they run a task typed into them, so gm finds no screen there. In [thebird](https://github.com/AnEntrypoint/thebird-almostnode) the page itself is the app.
+
 The Freefall app that is open is used as it is, with its own model, mode and safety settings. When nothing answers, gm runs `freefall serve` from PATH and waits up to 120 s for it and an app to connect. The brain it starts plans whole tasks with gm's model: set `GM_DESKTOP_MODEL` to use another model of the same provider, one that can see pictures. A task may take 25 answers of up to 8000 tokens each, because a model that thinks first ends without a word at Freefall's own limit of 600; `FREEFALL_MAX_TURNS` and `FREEFALL_MAX_TOKENS` change that. The key is only in the environment of that program, and its output is in `~/.gm/freefall-<port>.log`. `FREEFALL_PORT` names another port than 8765. With the model `auto`, Freefall uses its own model settings.
 
 The screen goes to the model of the session, and for `run_task` to the model of Freefall. A model that takes no pictures is told that one was left out; it can still use `run_task`.
