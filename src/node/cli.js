@@ -1,13 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { createSessionStore } from '../core/session.js';
-import { createGmSession } from '../core/agent.js';
 import { modelLabel, resolveProvider } from '../core/provider.js';
 import { PERMISSION_MODES } from '../core/permissions.js';
-import { createNodeHost } from './host.js';
 import { loadNodeSettings, peerEnvironment } from './settings.js';
-import { runNodePrint } from './print.js';
-import { createSuperagent, createSuperagentTools, runSuperagentCommand } from './superagent.js';
 
 const SURFACES = ['code', 'all'];
 const VERIFICATIONS = ['run', 'readback', 'off'];
@@ -77,7 +72,7 @@ export const main = async (argv = process.argv.slice(2), { stdin = process.stdin
   if (argv[0] === 'gate') return (await import('./gate.js')).runGateCommand(argv.slice(1), { root: process.cwd(), home: homedir(), env, stdout, stderr });
   if (argv[0] === 'mcp') return (await import('./mcp.js')).runMcpServer({ root: process.cwd(), home: homedir(), env, input: stdin, output: stdout });
   if (argv[0] === 'desktop') return (await import('./desktop.js')).runDesktopCommand(argv.slice(1), { env, home: homedir(), stdout, stderr });
-  if (argv[0] === 'superagent') return runSuperagentCommand(argv.slice(1), { root: process.cwd(), home: homedir(), env, stdout, stderr });
+  if (argv[0] === 'superagent') return (await import('./superagent.js')).runSuperagentCommand(argv.slice(1), { root: process.cwd(), home: homedir(), env, stdout, stderr });
   let options;
   try {
     options = parseArgs(argv);
@@ -109,6 +104,7 @@ export const main = async (argv = process.argv.slice(2), { stdin = process.stdin
     stderr.write(`gm: --verification must be one of ${VERIFICATIONS.join(', ')}\n`);
     return 2;
   }
+  const [{ createSessionStore }, { createGmSession }, { createNodeHost }, { runNodePrint }, { createSuperagent, createSuperagentTools }] = await Promise.all([import('../core/session.js'), import('../core/agent.js'), import('./host.js'), import('./print.js'), import('./superagent.js')]);
   const hostRoot = options.cwd ?? process.cwd();
   const settings = loadNodeSettings({ env, envFile: options.envFile ?? env.GM_ENV_FILE, overrides: { ...(options.model ? { GM_MODEL: options.model } : {}), ...(options.baseUrl ? { GM_BASE_URL: options.baseUrl } : {}) } });
   const hostOptions = { root: hostRoot, env, settings, superagentTools: () => createSuperagentTools(createSuperagent({ root: hostRoot, home: homedir(), env: peerEnvironment(env, options) })), ...(options.surface ? { surface: options.surface } : {}), ...(options.verification ? { verification: options.verification } : {}), scope: options.scope ?? 'superagent' };
