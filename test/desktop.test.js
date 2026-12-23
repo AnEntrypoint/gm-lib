@@ -126,7 +126,7 @@ test('gm desktop writes the picture to a file and prints the rest as JSON', asyn
   assert.equal(existsSync(join(home, '.gm', 'desktop.jpg')), false);
 });
 
-test('gm mcp answers a run_code that looked at the screen with an image content', async (t) => {
+test('gm mcp answers with the screen as an image content, from its desktop tool and from a run_code that looked', async (t) => {
   const home = homeOf(t);
   await brain(t, home, SCREEN);
   const child = spawn(process.execPath, [BIN, 'mcp'], { cwd: home, env: { PATH: process.env.PATH, HOME: home, USERPROFILE: home }, stdio: ['pipe', 'pipe', 'inherit'] });
@@ -135,9 +135,14 @@ test('gm mcp answers a run_code that looked at the screen with an image content'
   child.stdout.on('data', (chunk) => {
     output += chunk;
   });
-  child.stdin.end(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'run_code', arguments: { body: "return JSON.parse(await desktop({ op: 'observe' })).height;" } } })}\n`);
+  const calls = [{ name: 'run_code', arguments: { body: "return JSON.parse(await desktop({ op: 'observe' })).height;" } }, { name: 'desktop', arguments: { op: 'observe' } }];
+  child.stdin.end(calls.map((params, id) => `${JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params })}\n`).join(''));
   await ended;
-  assert.deepEqual(JSON.parse(output).result.content, [{ type: 'text', text: '600' }, { type: 'image', data: JPEG, mimeType: 'image/jpeg' }]);
+  const [ran, looked] = output.trim().split('\n').map((line) => JSON.parse(line).result.content);
+  const picture = { type: 'image', data: JPEG, mimeType: 'image/jpeg' };
+  assert.deepEqual(ran, [{ type: 'text', text: '600' }, picture]);
+  assert.equal(JSON.parse(looked[0].text).height, 600);
+  assert.deepEqual(looked[1], picture);
 });
 
 const conversation = [{ role: 'user', content: 'look' }, { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 'desktop', input: {} }, { id: 'c2', name: 'desktop', input: {} }] }, ...['c1', 'c2'].map((id) => ({ role: 'tool', id, name: 'desktop', content: [{ type: 'text', text: id }, { type: 'image', mediaType: 'image/jpeg', data: id }] }))];

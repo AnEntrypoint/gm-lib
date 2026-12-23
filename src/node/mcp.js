@@ -14,15 +14,16 @@ export const runMcpServer = ({ root, home, env = process.env, input = process.st
     run = createRun({ host, task: 'mcp session' });
     await run.begin();
   };
-  const runCode = createGmHostTools(host, [], { run: () => run }).find((tool) => tool.name === 'run_code');
+  const own = Object.fromEntries(createGmHostTools(host, [], { run: () => run }).map((tool) => [tool.name, tool]));
   const server = mcpServer({
     info: { name: 'gm-lib', version: VERSION },
     tools: {
       run_code: {
         description: 'Run a JavaScript body in the workspace and return its value. Verbs are plain functions in scope (read_file, write_file, Bash, row_add, tdd_add, ...); verbs() lists them and call(name, args) calls any of them.',
         input: { type: 'object', properties: { body: { type: 'string' } }, required: ['body'] },
-        run: (args) => runCode.execute({ body: String(args.body ?? '') }, {}),
+        run: (args) => own.run_code.execute({ body: String(args.body ?? '') }, {}),
       },
+      desktop: { description: own.desktop.description, input: own.desktop.inputSchema, run: (args) => own.desktop.execute(args, {}) },
       finish: {
         description: 'End the run with a witness that quotes the evidence. Refused while a row is open or a changed file is unverified; the refusal names each one.',
         input: { type: 'object', properties: { witness: { type: 'string' } }, required: ['witness'] },

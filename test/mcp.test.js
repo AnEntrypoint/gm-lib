@@ -53,14 +53,14 @@ const session = async (t) => {
   return { request, notify };
 };
 
-test('gm mcp serves run_code and finish as a standard MCP server, and finish names what blocks it', async (t) => {
+test('gm mcp serves run_code, desktop and finish as a standard MCP server, and finish names what blocks it', async (t) => {
   const { request, notify } = await session(t);
   const init = await request('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '0' } });
   assert.equal(init.result.protocolVersion, '2024-11-05');
   assert.deepEqual(init.result.capabilities, { tools: {} });
   notify('notifications/initialized');
   const listed = await request('tools/list', {});
-  assert.deepEqual(listed.result.tools.map((tool) => tool.name), ['run_code', 'finish']);
+  assert.deepEqual(listed.result.tools.map((tool) => tool.name), ['run_code', 'desktop', 'finish']);
   const value = await request('tools/call', { name: 'run_code', arguments: { body: "return String(await read_file({ path: 'a.txt' })).includes('alpha');" } });
   assert.equal(value.result.content[0].text, 'true');
   await request('tools/call', { name: 'run_code', arguments: { body: "return await row_add({ text: 'write the note' });" } });
