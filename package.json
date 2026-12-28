@@ -9,6 +9,8 @@
   "exports": {
     ".": "./src/index.js",
     "./node": "./src/node/index.js",
+    "./browser": "./src/browser/index.js",
+    "./browser-core": "./src/browser/core.js",
     "./node/subprocess": "./src/node/subprocess.js",
     "./node/freefall": "./src/node/freefall.js",
     "./testing": "./src/testing/fake-provider.js",

@@ -1,0 +1,38 @@
+name: artifacts
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: artifacts
+  cancel-in-progress: false
+
+jobs:
+  gm-events:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Build the gm-events artifact (ESM source, minified build, .br and .gz, manifest.json)
+        run: |
+          npm install --no-save --no-audit --no-fund esbuild@0.28.2
+          node scripts/build-gm-events.mjs artifacts
+
+      - name: Publish it as a release named by the content hash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag="gm-events-$(node -p "require('./artifacts/manifest.json').archive.gz.sha256.slice(0, 12)")"
+          if gh release view "$tag" >/dev/null 2>&1; then echo "$tag already published"; exit 0; fi
+          gh release create "$tag" artifacts/gm-events.tar.gz artifacts/gm-events.tar.br artifacts/manifest.json \
+            --target "$GITHUB_SHA" --title "gm-events $tag" \
+            --notes "Built from $GITHUB_SHA. A consumer pins this tag and the sha256 in manifest.json."

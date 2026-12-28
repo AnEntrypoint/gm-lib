@@ -15,6 +15,7 @@ export { defineSources, matchesFilter, matchesTrigger, sourceDefinition } from '
 export { createEventBus, createSourceRegistry, sourceInstructions, eventTools, BUILT_IN_SOURCES, everyMs } from './core/events.js';
 export { createBashTool, createAskTool, BASH_DESCRIPTION } from './core/shell-tools.js';
 export { createRunCodeTool } from './core/run-code.js';
+export { DESKTOP_MODES, DESKTOP_TOOL, createDesktopTool, runDesktop } from './core/desktop-tool.js';
 export { createRun, newRunId, schemaHash, MAX_FINISH_REFUSALS, VERIFICATION_MODES } from './core/run.js';
 export { ORCHESTRATE_RULES } from './core/orchestrate.js';
 export { SUPERAGENT_TOOLS, PEER_NAME, createSuperagentTools } from './core/superagent-tools.js';
