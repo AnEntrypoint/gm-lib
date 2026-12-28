@@ -22,28 +22,37 @@ const deletePending = (error) => process.platform === 'win32' && (error.code ===
 
 const nap = new Int32Array(new SharedArrayBuffer(4));
 
-const whenFree = (work, timeoutMs = 10000) => {
-  const until = Date.now() + timeoutMs;
+const HELD = { EPERM: 10000, EACCES: 10000 };
+const HELD_OR_MOVING = { ...HELD, ENOENT: 100 };
+
+const whenFree = (work, patience) => {
+  const started = Date.now();
   for (;;) {
     try {
       return work();
     } catch (error) {
-      if (!deletePending(error) || Date.now() >= until) throw error;
+      if (process.platform !== 'win32' || Date.now() - started >= (patience[error.code] ?? 0)) throw error;
       Atomics.wait(nap, 0, 0, 5);
     }
   }
 };
 
 export const readJson = (path, ...fallback) => {
-  if (fallback.length > 0 && !existsSync(path)) return fallback[0];
-  return JSON.parse(whenFree(() => readFileSync(path, 'utf8')));
+  let text;
+  try {
+    text = whenFree(() => readFileSync(path, 'utf8'), HELD_OR_MOVING);
+  } catch (error) {
+    if (error.code === 'ENOENT' && fallback.length > 0) return fallback[0];
+    throw error;
+  }
+  return JSON.parse(text);
 };
 
 export const writeJsonAtomic = (path, value) => {
   mkdirSync(dirname(path), { recursive: true });
   const temp = `${path}.${process.pid}.tmp`;
   writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`);
-  whenFree(() => renameSync(temp, path));
+  whenFree(() => renameSync(temp, path), HELD);
 };
 
 let taken = 0;
