@@ -18,19 +18,33 @@ export const countFlag = (value, fallback, what) => {
   return Number(value);
 };
 
+const deletePending = (error) => process.platform === 'win32' && (error.code === 'EPERM' || error.code === 'EACCES');
+
+const nap = new Int32Array(new SharedArrayBuffer(4));
+
+const whenFree = (work, timeoutMs = 10000) => {
+  const until = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      return work();
+    } catch (error) {
+      if (!deletePending(error) || Date.now() >= until) throw error;
+      Atomics.wait(nap, 0, 0, 5);
+    }
+  }
+};
+
 export const readJson = (path, ...fallback) => {
   if (fallback.length > 0 && !existsSync(path)) return fallback[0];
-  return JSON.parse(readFileSync(path, 'utf8'));
+  return JSON.parse(whenFree(() => readFileSync(path, 'utf8')));
 };
 
 export const writeJsonAtomic = (path, value) => {
   mkdirSync(dirname(path), { recursive: true });
   const temp = `${path}.${process.pid}.tmp`;
   writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`);
-  renameSync(temp, path);
+  whenFree(() => renameSync(temp, path));
 };
-
-const deletePending = (error) => process.platform === 'win32' && (error.code === 'EPERM' || error.code === 'EACCES');
 
 let taken = 0;
 
