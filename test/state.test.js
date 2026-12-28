@@ -115,19 +115,21 @@ test('a state file can be rewritten while another process keeps reading it', asy
 import { readJson } from ${JSON.stringify(new URL('../src/node/state.js', import.meta.url).href)};
 const [file, stop] = process.argv.slice(1);
 process.stdout.write('reading');
-while (!existsSync(stop)) readJson(file);`;
+while (!existsSync(stop)) if (readJson(file, null) === null || readJson(file) === null) throw new Error('read as missing');`;
   const reader = spawn(process.execPath, ['--input-type=module', '-e', script, file, stop], { stdio: ['ignore', 'pipe', 'pipe'] });
   let errors = '';
   reader.stderr.on('data', (chunk) => (errors += chunk));
   const closed = new Promise((done) => reader.on('close', done));
   await new Promise((done) => reader.stdout.once('data', done));
   try {
-    for (let at = 1; at <= 2000; at++) writeJsonAtomic(file, { at });
+    for (let at = 1; at <= 20000; at++) writeJsonAtomic(file, { at });
   } finally {
     writeFileSync(stop, '');
     await closed;
   }
   assert.equal(errors, '');
-  assert.equal(readJson(file).at, 2000);
+  assert.equal(readJson(file).at, 20000);
+  assert.equal(readJson(join(dir, 'absent.json'), 'none'), 'none');
+  assert.throws(() => readJson(join(dir, 'absent.json')), { code: 'ENOENT' });
   rmSync(dir, { recursive: true });
 });

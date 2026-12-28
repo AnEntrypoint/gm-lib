@@ -41,8 +41,9 @@ export const createGate = ({ root, home, env = process.env, out = (text) => proc
   const ticketPath = (id) => join(dir, 'tickets', `${id}.json`);
   const readTicket = (id) => {
     if (typeof id !== 'string' || id === '') throw Object.assign(new Error('a ticket id is required'), { usage: true });
-    if (!existsSync(ticketPath(id))) throw new Error(`no ticket ${id}; gm gate list shows the tickets`);
-    return readJson(ticketPath(id));
+    const ticket = readJson(ticketPath(id), null);
+    if (ticket === null) throw new Error(`no ticket ${id}; gm gate list shows the tickets`);
+    return ticket;
   };
   const writeTicket = (ticket) => writeJson(ticketPath(ticket.id), ticket);
   const tickets = () => readdirSync(join(dir, 'tickets')).filter((file) => file.endsWith('.json')).map((file) => readJson(join(dir, 'tickets', file), null)).filter((ticket) => ticket !== null);
