@@ -102,7 +102,7 @@ The Freefall app that is open is used as it is, with its own model, mode and saf
 
 The screen goes to the model of the session, and for `run_task` to the model of Freefall. A model that takes no pictures is told that one was left out; it can still use `run_task`.
 
-`gm-lib/node/freefall` exports the client for other programs: `createFreefall({ home, port, start, startMs, clientMs })` returns `call(op, args, { signal })`, and `runDesktop(call, input, { signal, waitMs })` runs one op of the tool.
+`gm-lib/node/freefall` exports the client for other programs: `createFreefall({ home, port, start, startMs, clientMs })` returns `call(op, args, { signal })`, and `runDesktop(call, input, { signal, waitMs })` runs one op of the tool. The package root exports `runDesktop`, `createDesktopTool`, `DESKTOP_TOOL` and `DESKTOP_MODES` too, for a web page that reaches Freefall through a program on the computer.
 
 ## Using it from Node
 
