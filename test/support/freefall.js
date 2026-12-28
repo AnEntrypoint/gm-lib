@@ -14,8 +14,9 @@ export const homeOf = (t) => {
   return home;
 };
 
-export const brain = async (t, home, answers) => {
+export const brain = async (t, home, answers, { token: wanted = WINDOWS ? 'secret' : undefined } = {}) => {
   const calls = [];
+  if (!WINDOWS && wanted) writeFileSync(join(home, '.freefall', `control-${PORT}.token`), `${wanted}\n`, { mode: 0o600 });
   const server = createServer({ allowHalfOpen: true }, (socket) => {
     let text = '';
     socket.on('error', () => {});
@@ -24,12 +25,12 @@ export const brain = async (t, home, answers) => {
       if (!text.endsWith('\n')) return;
       const { op, token, ...args } = JSON.parse(text);
       calls.push({ op, ...args });
-      const answer = WINDOWS && token !== 'secret' ? { error: 'unauthorized' } : answers[op]?.(args, calls) ?? { value: [] };
+      const answer = wanted && token !== wanted ? { error: 'unauthorized' } : answers[op]?.(args, calls) ?? { value: [] };
       Promise.resolve(answer).then((value) => socket.end(`${JSON.stringify(value)}\n`));
     });
   });
   await new Promise((resolve) => (WINDOWS ? server.listen(0, '127.0.0.1', resolve) : server.listen(join(home, '.freefall', `control-${PORT}.sock`), resolve)));
-  if (WINDOWS) writeFileSync(join(home, '.freefall', `control-${PORT}.json`), JSON.stringify({ port: server.address().port, token: 'secret' }));
+  if (WINDOWS) writeFileSync(join(home, '.freefall', `control-${PORT}.json`), JSON.stringify({ port: server.address().port, token: wanted }));
   t.after(() => server.close());
   return calls;
 };
