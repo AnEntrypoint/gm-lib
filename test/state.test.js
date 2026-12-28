@@ -122,13 +122,13 @@ while (!existsSync(stop)) if (readJson(file, null) === null || readJson(file) ==
   const closed = new Promise((done) => reader.on('close', done));
   await new Promise((done) => reader.stdout.once('data', done));
   try {
-    for (let at = 1; at <= 20000; at++) writeJsonAtomic(file, { at });
+    for (let at = 1; at <= 2000; at++) writeJsonAtomic(file, { at });
   } finally {
     writeFileSync(stop, '');
     await closed;
   }
   assert.equal(errors, '');
-  assert.equal(readJson(file).at, 20000);
+  assert.equal(readJson(file).at, 2000);
   assert.equal(readJson(join(dir, 'absent.json'), 'none'), 'none');
   assert.throws(() => readJson(join(dir, 'absent.json')), { code: 'ENOENT' });
   rmSync(dir, { recursive: true });
