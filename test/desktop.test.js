@@ -32,6 +32,15 @@ test('desktop observe answers with the size and the picture, and run_code hands 
   assert.deepEqual(JSON.parse(many.blocks[0].text), { value: null, pictures_dropped: 2 });
 });
 
+test('a Freefall that wants the token it wrote is reached with it, and not started a second time', async (t) => {
+  const home = homeOf(t);
+  await brain(t, home, SCREEN, { token: 'a'.repeat(64) });
+  let starts = 0;
+  const client = createFreefall({ home, start: async () => `started ${starts += 1} more`, startMs: 2000 });
+  assert.equal((await client('observe')).seq, 7);
+  assert.equal(starts, 0);
+});
+
 test('desktop act runs the lines and shows the screen after them; an error of Freefall is the error of the tool', async (t) => {
   const home = homeOf(t);
   const calls = await brain(t, home, { ...SCREEN, act: ({ lines }) => (lines[0] === 'nonsense' ? { error: 'invalid command batch' } : { value: lines.map((line) => `${line} (ok)`) }) });

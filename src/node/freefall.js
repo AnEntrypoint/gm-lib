@@ -31,9 +31,18 @@ export const freefallPlanner = ({ endpoint, protocol, model }, apiKey) => {
 
 export const freefallArgs = ({ port = FREEFALL_PORT, planner, decider }) => ['serve', '--host', '127.0.0.1', '--port', String(port), '--only-named-hosted', ...(planner ? ['--app-provider', planner] : []), ...(decider ? ['--decider', decider] : [])];
 
+const tokenIn = (file) => {
+  try {
+    return readFileSync(file, 'utf8').trim();
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return undefined;
+  }
+};
+
 const endpointOf = (home, port) => {
   const path = join(home, '.freefall', `control-${port}`);
-  if (process.platform !== 'win32') return { path: `${path}.sock` };
+  if (process.platform !== 'win32') return { path: `${path}.sock`, token: tokenIn(`${path}.token`) };
   return { host: '127.0.0.1', ...JSON.parse(readFileSync(`${path}.json`, 'utf8')) };
 };
 
