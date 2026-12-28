@@ -105,3 +105,29 @@ test('house removes gate tickets and results older than a day and keeps fresh on
   assert.equal(readFileSync(join(home, '.gm', 'gate', 'results', 'fresh.json'), 'utf8'), '{}');
   rmSync(home, { recursive: true });
 });
+
+test('a state file can be rewritten while another process keeps reading it', async () => {
+  const dir = scratch();
+  const file = join(dir, 'ticket.json');
+  const stop = join(dir, 'stop');
+  writeJsonAtomic(file, { at: 0 });
+  const script = `import { existsSync } from 'node:fs';
+import { readJson } from ${JSON.stringify(new URL('../src/node/state.js', import.meta.url).href)};
+const [file, stop] = process.argv.slice(1);
+process.stdout.write('reading');
+while (!existsSync(stop)) readJson(file);`;
+  const reader = spawn(process.execPath, ['--input-type=module', '-e', script, file, stop], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let errors = '';
+  reader.stderr.on('data', (chunk) => (errors += chunk));
+  const closed = new Promise((done) => reader.on('close', done));
+  await new Promise((done) => reader.stdout.once('data', done));
+  try {
+    for (let at = 1; at <= 2000; at++) writeJsonAtomic(file, { at });
+  } finally {
+    writeFileSync(stop, '');
+    await closed;
+  }
+  assert.equal(errors, '');
+  assert.equal(readJson(file).at, 2000);
+  rmSync(dir, { recursive: true });
+});
