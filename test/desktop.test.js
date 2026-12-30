@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { createGmHostTools } from '../src/library.js';
 import { callModel, gmSettings, requestBody, resolveProvider } from '../src/core/provider.js';
-import { createFreefall, createNodeDesktop, freefallArgs, freefallPlanner } from '../src/node/freefall.js';
+import { createFreefall, createNodeDesktop, freefallArgs, freefallClientArgs, freefallPlanner, runDesktop } from '../src/node/freefall.js';
 import { createNodeHost } from '../src/node/index.js';
 import { JPEG, SCREEN, WINDOWS, brain, homeOf } from './support/freefall.js';
 
@@ -120,6 +120,75 @@ test('gm starts the freefall on PATH with the model settings, and reports how it
   assert.equal(readFileSync(join(home, 'args'), 'utf8'), 'serve --host 127.0.0.1 --port 8765 --only-named-hosted --app-provider openai-compatible:sees\n');
   assert.equal(readFileSync(join(home, 'key'), 'utf8'), 'k-1');
   assert.equal(readFileSync(join(home, 'room'), 'utf8'), '8000 7\n');
+});
+
+const BRAIN_STUB = `#!${process.execPath}
+const { existsSync, writeFileSync } = require('node:fs');
+const { createServer } = require('node:net');
+const at = process.env.STUB;
+writeFileSync(at + '/brain', JSON.stringify({ args: process.argv.slice(2), token: process.env.FREEFALL_OWNER_TOKEN, pid: process.pid }));
+createServer({ allowHalfOpen: true }, (socket) => socket.once('data', (data) => {
+  const { op } = JSON.parse(data);
+  const value = op === 'observe' ? { jpeg: '${JPEG}', seq: 1, label: 'Listening', mode: 'background', elements: ['#1 button "Go" @1,1'] } : [];
+  socket.end(JSON.stringify(existsSync(at + '/client') ? { value } : { offline: true }) + '\\n');
+})).listen(process.env.HOME + '/.freefall/control-8765.sock');
+`;
+const CLIENT_STUB = `#!${process.execPath}
+require('node:fs').writeFileSync(process.env.STUB + '/client', JSON.stringify({ args: process.argv.slice(2), token: process.env.FREEFALL_OWNER_TOKEN, url: process.env.FREEFALL_OWNER_BRAIN, pid: process.pid }));
+setInterval(() => {}, 1000);
+`;
+
+const stubs = (t, programs) => {
+  let home;
+  t.after(async () => {
+    for (const name of ['brain', 'client']) {
+      if (!existsSync(join(home, name))) continue;
+      const { pid } = JSON.parse(readFileSync(join(home, name), 'utf8'));
+      process.kill(pid);
+      for (;;) {
+        try {
+          process.kill(pid, 0);
+        } catch (error) {
+          if (error.code !== 'ESRCH') throw error;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    }
+  });
+  home = homeOf(t);
+  const bin = join(home, 'bin');
+  mkdirSync(bin);
+  for (const [name, text] of Object.entries(programs)) {
+    writeFileSync(join(bin, name), text);
+    chmodSync(join(bin, name), 0o755);
+  }
+  return { home, env: { PATH: bin, HOME: home, STUB: home }, settings: () => gmSettings({ model: 'auto' }) };
+};
+
+test('on Linux gm starts the brain and a client that stays connected, proving to each other that gm started both', { skip: WINDOWS && 'the stand-in programs are scripts' }, async (t) => {
+  const { home, env, settings } = stubs(t, { freefall: BRAIN_STUB, 'freefall-linux': CLIENT_STUB });
+  const desktop = createNodeDesktop({ home, env: { ...env, GM_DESKTOP_APP: 'gedit', FREEFALL_OWNER_TOKEN: 'from-outside' }, settings, platform: 'linux' });
+  const { answer } = await runDesktop(desktop, { op: 'observe' });
+  assert.deepEqual(answer.elements, ['#1 button "Go" @1,1']);
+  const [brain, client] = ['brain', 'client'].map((name) => JSON.parse(readFileSync(join(home, name), 'utf8')));
+  assert.equal(brain.args[0], 'serve');
+  assert.deepEqual(client.args, ['--brain', 'ws://127.0.0.1:8765/v1/session', '--stay', '--mode', 'background', '--private', 'gedit']);
+  assert.match(brain.token, /^[0-9a-f]{64}$/);
+  assert.equal(client.token, brain.token);
+  assert.equal(client.url, 'ws://127.0.0.1:8765/v1/session');
+  assert.deepEqual(freefallClientArgs({ port: 9 }), ['--brain', 'ws://127.0.0.1:9/v1/session', '--stay']);
+});
+
+test('on Linux the errors say which program is missing or cannot stay connected, and what a client said', { skip: WINDOWS && 'the stand-in programs are scripts' }, async (t) => {
+  const rejects = async (programs, pattern) => {
+    const { home, env, settings } = stubs(t, programs);
+    await assert.rejects(createNodeDesktop({ home, env, settings, platform: 'linux' })('observe'), pattern);
+  };
+  await rejects({ freefall: BRAIN_STUB }, /There is no freefall-linux command/);
+  await rejects({ freefall: '#!/bin/sh\necho "unknown argument serve" >&2\nexit 2\n' }, /AppImage, which has no serve command/);
+  await rejects({ freefall: BRAIN_STUB, 'freefall-linux': '#!/bin/sh\necho "unknown argument --stay" >&2\nexit 2\n' }, /has no --stay/);
+  await rejects({ freefall: BRAIN_STUB, 'freefall-linux': '#!/bin/sh\necho "error: no screen sent: add --yes" >&2\nexit 1\n' }, /Freefall's client ended with exit code 1: error: no screen sent: add --yes/);
 });
 
 test('gm desktop writes the picture to a file and prints the rest as JSON', async (t) => {
