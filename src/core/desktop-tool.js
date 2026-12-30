@@ -3,7 +3,7 @@ import { defineTool } from './common.js';
 export const DESKTOP_MODES = ['dry-run', 'background', 'guide', 'drive'];
 
 const DESCRIPTION = `See and operate the graphical programs of this computer through Freefall. Each answer is JSON text.
-op observe answers with a picture of the screen. op act runs \`lines\` in order and answers with the picture a second later; end with a wait line when a program is slow to redraw. Coordinates are pixels of the newest picture, 0 0 at its top left; its width and height are in the answer. One command per line:
+op observe answers with a picture of the screen, and where Freefall can read the program it also lists its \`elements\`, as in #3 button "Save": act on those by number with press #3, type #3 "text" or focus #3, which on Linux are the only commands mode background can do. op act runs \`lines\` in order and answers with the picture a second later; end with a wait line when a program is slow to redraw. Coordinates are pixels of the newest picture, 0 0 at its top left; its width and height are in the answer. One command per line:
 click X Y [left|right|middle] [x2]; move X Y; drag X1 Y1 X2 Y2; scroll X Y DX DY (DY above 0 scrolls down); type "text" (\\n for a new line); press KEY[+KEY], for example press ctrl+s; hold KEY and release KEY; hold mouse and release mouse; wait MS; open "Name" (a program, folder or address); copy X Y W H (that part of the screen to the clipboard).
 Send only the next few lines you are sure of. To type words, click the field or open the program with wait 1500 as the last line, and type in the next call: in the same call Freefall does not know the field yet and asks the user first. The answer lists the lines with what became of each.
 op run_task hands a whole task, in words, to Freefall's own model, which looks and acts by itself: use it when you cannot see pictures. It answers when the task ended, or with state active after a while: then ask op task_status with its id. outcome needs_input means that the notes hold a question for the user. op tasks lists the tasks, op stop ends what is running.
@@ -31,8 +31,8 @@ const need = (input, field) => {
 
 export const runDesktop = async (call, input, { signal, waitMs = 60000, settleMs = SETTLE_MS } = {}) => {
   const screen = async () => {
-    const { jpeg, seq, label, mode } = await call('observe', {}, { signal });
-    return { answer: { seq, ...jpegSize(jpeg), mode, label }, jpeg };
+    const { jpeg, seq, label, mode, elements } = await call('observe', {}, { signal });
+    return { answer: { seq, ...jpegSize(jpeg), mode, label, ...(elements?.length ? { elements } : {}) }, jpeg };
   };
   const settled = async (id) => {
     const until = Date.now() + waitMs;
