@@ -86,7 +86,7 @@ const requestHeaders = (provider, apiKey) => {
   return headers;
 };
 
-const isBare = (tool) => Object.keys(tool.inputSchema?.properties ?? {}).length === 0;
+const isBare = ({ inputSchema: schema }) => !schema || (Object.keys(schema.properties ?? {}).length === 0 && (schema.properties !== undefined || schema.additionalProperties === false) && !schema.additionalProperties && !schema.patternProperties);
 
 const bareNames = (tools, protocol) => new Set(protocol === 'anthropic-messages' ? [] : tools.filter(isBare).map((tool) => tool.name));
 

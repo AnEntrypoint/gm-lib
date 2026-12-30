@@ -198,3 +198,17 @@ test('a gateway 400 that the model wrote a tool call which is not valid JSON is 
     return true;
   });
 });
+
+test('a tool that accepts arguments it does not name keeps them', async () => {
+  const sse = (args) => `data: ${JSON.stringify({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'c1', type: 'function', function: { name: 'free', arguments: args } }] }, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] })}\n\ndata: [DONE]\n\n`;
+  for (const inputSchema of [{ type: 'object' }, { type: 'object', properties: {}, additionalProperties: true }, { type: 'object', additionalProperties: { type: 'string' } }, { type: 'object', properties: {}, patternProperties: { '^x-': {} } }]) {
+    const sent = [];
+    const fetch = async (url, init) => {
+      sent.push(JSON.parse(init.body));
+      return new Response(sse('{"file_path":"a.txt"}'), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    };
+    const result = await callModel({ provider: provider(), apiKey: 'k-free', system: '', messages: message, tools: [{ name: 'free', description: 'free', inputSchema }], fetch });
+    assert.deepEqual(result.toolCalls[0].input, { file_path: 'a.txt' }, JSON.stringify(inputSchema));
+    assert.deepEqual(sent[0].tools[0].function.parameters, inputSchema, JSON.stringify(inputSchema));
+  }
+});
