@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { closeSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { homedir } from 'node:os';
@@ -16,7 +17,13 @@ const POLL_MS = 250;
 const MAX_ANSWER_BYTES = 16 * 2 ** 20;
 const STARTING = new Set(['observe', 'act', 'run_task', 'set_mode']);
 const NOT_RUNNING = 'Freefall is not running';
-const OPEN = `open the Freefall app${process.platform === 'darwin' ? '' : ' (its previews for Windows and Linux connect only while they run a task of their own)'}`;
+const STAY = 'thebird\'s `node scripts/freefall.mjs` (https://github.com/AnEntrypoint/thebird) installs a freefall and freefall-linux that can';
+const HOW = { win32: ' (its Windows preview connects only while it runs a task of its own)', linux: ` (on Linux: \`freefall serve\` and \`freefall-linux --stay\`; ${STAY})` };
+const OPEN = `open the Freefall app${HOW[process.platform] ?? ''}`;
+const FAULTS = [
+  [/unknown argument serve/, `The freefall on PATH is Freefall's AppImage, which has no serve command and cannot stay connected: put another first on PATH. ${STAY} run`],
+  [/unknown argument --stay/, `The freefall-linux on PATH has no --stay, so it cannot stay connected. ${STAY} run`],
+];
 const NO_APP = `Freefall is running, but no app is connected to it: ${OPEN}`;
 const ROOM = { FREEFALL_MAX_TOKENS: '8000', FREEFALL_MAX_TURNS: '25' };
 const VENDORS = { 'openrouter.ai': 'openrouter', 'api.deepseek.com': 'deepseek' };
@@ -30,6 +37,10 @@ export const freefallPlanner = ({ endpoint, protocol, model }, apiKey) => {
 };
 
 export const freefallArgs = ({ port = FREEFALL_PORT, planner, decider }) => ['serve', '--host', '127.0.0.1', '--port', String(port), '--only-named-hosted', ...(planner ? ['--app-provider', planner] : []), ...(decider ? ['--decider', decider] : [])];
+
+const brainUrl = (port) => `ws://127.0.0.1:${port}/v1/session`;
+
+export const freefallClientArgs = ({ port = FREEFALL_PORT, app } = {}) => ['--brain', brainUrl(port), '--stay', ...(app ? ['--mode', 'background', '--private', app] : [])];
 
 const tokenIn = (file) => {
   try {
@@ -106,7 +117,7 @@ export const createFreefall = ({ home = homedir(), port = FREEFALL_PORT, start =
         }, (error) => {
           failed = error;
         });
-      } else if (Date.now() >= until) throw new Error(answer.offline ? NO_APP : ended ?? `Freefall did not start within ${startMs / 1000} s`);
+      } else if (Date.now() >= until) throw new Error(ended ?? (answer.offline ? NO_APP : `Freefall did not start within ${startMs / 1000} s`));
       await sleep(POLL_MS);
     }
   };
@@ -129,22 +140,55 @@ export const createFreefall = ({ home = homedir(), port = FREEFALL_PORT, start =
 
 const tailOf = (path) => readFileSync(path, 'utf8').trim().split('\n').slice(-3).join('\n');
 
-export const createNodeDesktop = ({ home = homedir(), env = process.env, settings, startMs } = {}) => {
+const listening = async (home, port) => {
+  try {
+    await exchange(home, port, { op: 'tasks' });
+    return true;
+  } catch (error) {
+    if (!['ENOENT', 'ECONNREFUSED'].includes(error.code)) throw error;
+    return false;
+  }
+};
+
+export const createNodeDesktop = ({ home = homedir(), env = process.env, settings, startMs, platform = process.platform } = {}) => {
   const port = Number(env.FREEFALL_PORT || FREEFALL_PORT);
   const log = join(home, '.gm', `freefall-${port}.log`);
+  const launch = (name, command, args, childEnv, output, missing) => {
+    const child = spawn(command, args, { env: childEnv, detached: true, stdio: ['ignore', output, output], windowsHide: true });
+    child.unref();
+    return new Promise((resolve, reject) => {
+      child.once('error', (error) => reject(new Error(error.code === 'ENOENT' ? missing : `${name} did not start: ${error.message}`)));
+      child.once('exit', (code, signal) => {
+        const said = tailOf(log);
+        resolve(`${FAULTS.find(([sign]) => sign.test(said))?.[1] ?? `${name} ended with ${signal ?? `exit code ${code}`}`}: ${said}`);
+      });
+    });
+  };
   const start = async () => {
     const { desktopModel, apiKey, ...provider } = settings();
     const model = desktopModel || provider.model;
     const planner = model === 'auto' ? null : freefallPlanner(resolveProvider({ ...provider, model }), apiKey);
+    const { FREEFALL_OWNER_TOKEN, FREEFALL_OWNER_BRAIN, ...inherited } = env;
+    const stays = platform === 'linux';
+    const owner = stays ? { FREEFALL_OWNER_TOKEN: randomBytes(32).toString('hex') } : {};
     mkdirSync(dirname(log), { recursive: true });
     const output = openSync(log, 'w', 0o600);
-    const child = spawn('freefall', freefallArgs({ port, planner: planner?.spec }), { env: { ...(planner && ROOM), ...env, ...planner?.env }, detached: true, stdio: ['ignore', output, output], windowsHide: true });
-    closeSync(output);
-    child.unref();
-    return new Promise((resolve, reject) => {
-      child.once('error', (error) => reject(new Error(error.code === 'ENOENT' ? NOT_INSTALLED : `Freefall did not start: ${error.message}`)));
-      child.once('exit', (code, signal) => resolve(`Freefall ended with ${signal ?? `exit code ${code}`}: ${tailOf(log)}`));
-    });
+    try {
+      const brain = launch('Freefall', 'freefall', freefallArgs({ port, planner: planner?.spec }), { ...(planner && ROOM), ...inherited, ...planner?.env, ...owner }, output, NOT_INSTALLED);
+      if (!stays) return brain;
+      let over = false;
+      brain.then(() => {
+        over = true;
+      }, () => {
+        over = true;
+      });
+      while (!over && !(await listening(home, port))) await sleep(POLL_MS);
+      if (over) return brain;
+      const client = launch('Freefall\'s client', 'freefall-linux', freefallClientArgs({ port, app: env.GM_DESKTOP_APP }), { ...inherited, ...owner, FREEFALL_OWNER_BRAIN: brainUrl(port) }, output, `There is no freefall-linux command on this computer, so nothing can show its screen. ${STAY} run.`);
+      return Promise.race([brain, client]);
+    } finally {
+      closeSync(output);
+    }
   };
   return createFreefall({ home, port, start, startMs });
 };
